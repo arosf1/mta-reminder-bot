@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "tolani-reminder",
     "public": "public",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "headers": [

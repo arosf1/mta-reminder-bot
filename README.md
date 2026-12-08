@@ -18,7 +18,7 @@ API, the Telegram bot and a once-a-minute reminder check.
    ```
 3. In this folder, point to your project and install dependencies:
    ```
-   firebase use YOUR_PROJECT_ID        # or edit .firebaserc
+   firebase use beninex-50b5d          # already set in .firebaserc
    npm --prefix functions install
    ```
 4. Store the app password (the only secret needed to deploy):
@@ -31,7 +31,8 @@ API, the Telegram bot and a once-a-minute reminder check.
    firebase deploy
    ```
    If the CLI asks about cleaning up container images, answer yes (keep 1 day).
-7. Open `https://YOUR_PROJECT_ID.web.app` and log in. The calendar works right
+7. Open https://tolani-reminder.web.app (the Hosting site named in
+   `firebase.json`) and log in. The calendar works right
    away. Telegram is optional and can be added any time:
    - create a bot with @BotFather on Telegram (`/newbot`) and copy its token;
    - click the gear, paste the token under "Telegram bot" and press
