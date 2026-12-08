@@ -8,22 +8,19 @@
 //   tg: async (method, params) => result       // uses the stored token, throws if none
 //   makeTg: (token) => async (method, params) => result
 //   now: () => Date
-//   cfg: { password, tz }
+//   cfg: { tz }
 // }
-// Telegram is optional: without a stored token the calendar works normally,
-// reminders are simply not sent.
+// The calendar has no login. Telegram is optional: without a stored token the
+// calendar works normally and reminders are simply not sent.
 
 const crypto = require('crypto');
 
-const ICONS = { pills: '💊', bible: '📖', meal: '🍽️', rest: '😴', other: '📌' };
 const GRACE_MINUTES = 5; // if a run is late, still send up to this many minutes after the time
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 class Bad extends Error {}
 
 const newCode = () => crypto.randomBytes(4).toString('hex');
-const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function safeEq(a, b) {
   const x = Buffer.from(String(a));
@@ -31,11 +28,18 @@ function safeEq(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-const sessionToken = (password) =>
-  crypto.createHmac('sha256', password).update('calendar-session').digest('hex');
-
 const webhookSecret = (token) =>
   crypto.createHmac('sha256', token).update('telegram-webhook').digest('hex');
+
+// A "habit" is a kind of reminder with a name and an icon. Users can add their own.
+const DEFAULT_HABITS = [
+  { id: 'pills', name: 'Pills / vitamins', icon: '💊' },
+  { id: 'bible', name: 'Bible reading plan', icon: '📖' },
+  { id: 'meal', name: 'Meal', icon: '🍽️' },
+  { id: 'rest', name: 'Rest', icon: '😴' },
+  { id: 'other', name: 'Other', icon: '📌' },
+];
+const cloneHabits = () => DEFAULT_HABITS.map((h) => ({ ...h }));
 
 function defaultState() {
   const seed = [
@@ -47,10 +51,9 @@ function defaultState() {
     ['22:00', 'Wind down and rest', 'rest'],
   ];
   return {
-    people: [
-      { id: 1, name: 'Me', chatId: null, code: newCode() },
-      { id: 2, name: 'Partner', chatId: null, code: newCode() },
-    ],
+    people: [{ id: 1, name: 'Me', chatId: null, code: newCode() }],
+    habits: cloneHabits(),
+    nextHabitId: 1,
     events: seed.map(([time, title, category], i) => ({
       id: i + 1, title, time, days: [0, 1, 2, 3, 4, 5, 6], date: null,
       who: [1], category, note: '', active: true,
@@ -61,6 +64,25 @@ function defaultState() {
     pruned: '',
   };
 }
+
+// Brings data saved by older versions up to date (idempotent).
+function migrate(s) {
+  const legacy = !Array.isArray(s.habits); // saved by the two-person version
+  if (legacy) s.habits = cloneHabits();
+  if (!s.habits.some((h) => h.id === 'other')) s.habits.push({ id: 'other', name: 'Other', icon: '📌' });
+  if (!Number.isInteger(s.nextHabitId)) s.nextHabitId = 1;
+  // Solo calendar for now: keep the first person, plus anyone already connected to Telegram.
+  if (legacy && s.people.length > 1) s.people = s.people.filter((p, i) => i === 0 || p.chatId);
+  const ids = new Set(s.people.map((p) => p.id));
+  for (const ev of s.events) {
+    ev.who = ev.who.filter((id) => ids.has(id));
+    if (!ev.who.length) ev.who = [s.people[0].id];
+  }
+}
+
+// Every state change goes through here so old data is migrated first.
+const tx = (ctx, fn) => ctx.store.transact((s) => { migrate(s); return fn(s); });
+const iconOf = (s, id) => (s.habits.find((h) => h.id === id) || { icon: '📌' }).icon;
 
 // Current date/time in the configured timezone.
 function zoned(date, tz) {
@@ -97,23 +119,32 @@ function cleanEvent(p, s) {
     .filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort((a, b) => a - b);
   if (!date && !days.length) throw new Bad('Pick at least one day');
   const ids = new Set(s.people.map((x) => x.id));
-  const who = [...new Set((Array.isArray(p.who) ? p.who : []).map(Number).filter((x) => ids.has(x)))];
+  let who = [...new Set((Array.isArray(p.who) ? p.who : []).map(Number).filter((x) => ids.has(x)))];
+  if (!who.length && s.people.length === 1) who = [s.people[0].id]; // solo: always me
   if (!who.length) throw new Bad('Pick at least one person');
   return {
     title, time, days: date ? [] : days, date, who,
-    category: ICONS[p.category] ? p.category : 'other',
+    category: s.habits.some((h) => h.id === p.category) ? p.category : 'other',
     note: String(p.note ?? '').trim().slice(0, 300),
     active: p.active === undefined ? true : Boolean(p.active),
   };
 }
 
+function cleanHabit(p) {
+  const name = String(p.name ?? '').trim().slice(0, 40);
+  if (!name) throw new Bad('Give the habit a name');
+  const icon = Array.from(String(p.icon ?? '').trim()).slice(0, 4).join('') || '✨';
+  return { name, icon };
+}
+
 async function buildState(ctx) {
   const tgc = await ctx.telegram.get();
   const z = zoned(ctx.now(), ctx.cfg.tz);
-  return ctx.store.transact((s) => ({
+  return tx(ctx, (s) => ({
     today: z.date,
     tz: ctx.cfg.tz,
     telegram: { configured: !!tgc.token, username: tgc.username || '' },
+    habits: s.habits,
     people: s.people.map((p) => ({
       id: p.id, name: p.name, linked: !!p.chatId,
       link: p.chatId || !tgc.token || !tgc.username ? null : `https://t.me/${tgc.username}?start=${p.code}`,
@@ -126,13 +157,13 @@ async function buildState(ctx) {
 }
 
 // Chats linked to one bot don't work with another (or no) bot.
-const unlinkEveryone = (ctx) => ctx.store.transact((s) => {
+const unlinkEveryone = (ctx) => tx(ctx, (s) => {
   for (const p of s.people) { p.chatId = null; p.code = newCode(); }
 });
 
 // ------------------------------------------------------------------ web API
-// r = { method, path, body, contentType, session, host }
-// returns { status, body, session? }  (session: token to set, '' to clear)
+// r = { method, path, body, contentType, host }
+// returns { status, body }
 
 async function handleApi(ctx, r) {
   const method = r.method;
@@ -141,34 +172,21 @@ async function handleApi(ctx, r) {
     return { status: 415, body: { error: 'JSON required' } };
   }
   const body = r.body && typeof r.body === 'object' && !Array.isArray(r.body) ? r.body : {};
-
-  if (method === 'POST' && path === '/api/login') {
-    if (safeEq(sha(body.password ?? ''), sha(ctx.cfg.password))) {
-      return { status: 200, body: { ok: true }, session: sessionToken(ctx.cfg.password) };
-    }
-    await sleep(1000);
-    return { status: 401, body: { error: 'Wrong password' } };
-  }
-  if (method === 'POST' && path === '/api/logout') {
-    return { status: 200, body: { ok: true }, session: '' };
-  }
-  if (!r.session || !safeEq(r.session, sessionToken(ctx.cfg.password))) {
-    return { status: 401, body: { error: 'Not logged in' } };
-  }
+  let extra = {};
 
   try {
     let m;
     if (method === 'GET' && path === '/api/state') {
       // nothing to change
     } else if (method === 'POST' && path === '/api/events') {
-      await ctx.store.transact((s) => {
+      await tx(ctx, (s) => {
         const ev = cleanEvent(body, s);
         ev.id = s.nextId++;
         s.events.push(ev);
       });
     } else if ((m = path.match(/^\/api\/events\/(\d+)$/)) && (method === 'PUT' || method === 'DELETE')) {
       const id = Number(m[1]);
-      const found = await ctx.store.transact((s) => {
+      const found = await tx(ctx, (s) => {
         const i = s.events.findIndex((e) => e.id === id);
         if (i < 0) return false;
         if (method === 'PUT') Object.assign(s.events[i], cleanEvent(body, s));
@@ -176,18 +194,49 @@ async function handleApi(ctx, r) {
         return true;
       });
       if (!found) return { status: 404, body: { error: 'Not found' } };
+    } else if (method === 'POST' && path === '/api/habits') {
+      const created = await tx(ctx, (s) => {
+        if (s.habits.length >= 40) throw new Bad('That is a lot of habits already');
+        const hb = { id: 'h' + s.nextHabitId++, ...cleanHabit(body) };
+        s.habits.push(hb);
+        return hb.id;
+      });
+      extra = { created };
+    } else if ((m = path.match(/^\/api\/habits\/([A-Za-z0-9_-]+)$/)) && method === 'PUT') {
+      const hid = m[1];
+      const patch = cleanHabit(body);
+      const ok = await tx(ctx, (s) => {
+        const hb = s.habits.find((x) => x.id === hid);
+        if (!hb) return false;
+        Object.assign(hb, patch);
+        return true;
+      });
+      if (!ok) return { status: 404, body: { error: 'Not found' } };
+    } else if ((m = path.match(/^\/api\/habits\/([A-Za-z0-9_-]+)$/)) && method === 'DELETE') {
+      const hid = m[1];
+      if (hid === 'other') throw new Bad('"Other" cannot be removed');
+      const ok = await tx(ctx, (s) => {
+        const i = s.habits.findIndex((x) => x.id === hid);
+        if (i < 0) return false;
+        s.habits.splice(i, 1);
+        for (const ev of s.events) if (ev.category === hid) ev.category = 'other';
+        return true;
+      });
+      if (!ok) return { status: 404, body: { error: 'Not found' } };
     } else if ((m = path.match(/^\/api\/people\/(\d+)$/)) && method === 'PUT') {
+      const pid = Number(m[1]);
       const name = String(body.name ?? '').trim().slice(0, 30);
-      const ok = await ctx.store.transact((s) => {
-        const p = s.people.find((x) => x.id === Number(m[1]));
+      const ok = await tx(ctx, (s) => {
+        const p = s.people.find((x) => x.id === pid);
         if (!p || !name) return false;
         p.name = name;
         return true;
       });
       if (!ok) return { status: 400, body: { error: 'Invalid name' } };
     } else if ((m = path.match(/^\/api\/people\/(\d+)\/reset$/)) && method === 'POST') {
-      const ok = await ctx.store.transact((s) => {
-        const p = s.people.find((x) => x.id === Number(m[1]));
+      const pid = Number(m[1]);
+      const ok = await tx(ctx, (s) => {
+        const p = s.people.find((x) => x.id === pid);
         if (!p) return false;
         p.chatId = null;
         p.code = newCode();
@@ -236,7 +285,7 @@ async function handleApi(ctx, r) {
     console.error(e);
     return { status: 500, body: { error: 'Server error' } };
   }
-  return { status: 200, body: await buildState(ctx) };
+  return { status: 200, body: { ...(await buildState(ctx)), ...extra } };
 }
 
 // ----------------------------------------------------------------- telegram
@@ -259,7 +308,7 @@ function todayText(s, me, z) {
   const rows = s.events
     .filter((ev) => ev.active !== false && ev.who.includes(me.id) && runsOn(ev, z))
     .sort((a, b) => a.time.localeCompare(b.time))
-    .map((ev) => `${s.done[`${ev.id}:${me.id}:${z.date}`] ? '✅' : '⬜'} ${ev.time} ${ICONS[ev.category] || '📌'} ${ev.title}`);
+    .map((ev) => `${s.done[`${ev.id}:${me.id}:${z.date}`] ? '✅' : '⬜'} ${ev.time} ${iconOf(s, ev.category)} ${ev.title}`);
   return rows.length ? 'Today:\n' + rows.join('\n') : 'Nothing planned for you today.';
 }
 
@@ -270,7 +319,7 @@ async function handleCallback(ctx, cb) {
       !/^\d{4}-\d{2}-\d{2}$/.test(parts[2]) || !msg) return;
   const chat = msg.chat.id;
   const z = zoned(ctx.now(), ctx.cfg.tz);
-  const res = await ctx.store.transact((s) => {
+  const res = await tx(ctx, (s) => {
     const me = s.people.find((p) => p.chatId === chat);
     if (!me) return null;
     s.done[`${parts[1]}:${me.id}:${parts[2]}`] = z.hhmm;
@@ -303,7 +352,7 @@ async function handleTelegramUpdate(ctx, u) {
   const cmd = (sp < 0 ? text : text.slice(0, sp)).split('@')[0].toLowerCase();
   const arg = sp < 0 ? '' : text.slice(sp + 1).trim();
   const z = zoned(ctx.now(), ctx.cfg.tz);
-  const reply = await ctx.store.transact((s) => {
+  const reply = await tx(ctx, (s) => {
     const me = s.people.find((p) => p.chatId === chat);
     if (cmd === '/start' && arg) {
       const p = s.people.find((x) => safeEq(x.code, arg));
@@ -311,11 +360,11 @@ async function handleTelegramUpdate(ctx, u) {
       for (const q of s.people) if (q !== p && q.chatId === chat) q.chatId = null;
       p.chatId = chat;
       p.code = newCode(); // single use
-      return `Connected ✅ You are ${p.name}. You'll get your reminders here. /today shows your day.`;
+      return `Connected ✅ You'll get your reminders here. /today shows your day.`;
     }
     if (!me) return 'Open the link from the calendar settings to connect this chat.';
     if (cmd === '/today') return todayText(s, me, z);
-    return `Hi ${me.name}! /today shows your day. Edit the schedule in the calendar.`;
+    return `Hi! /today shows your day. Edit the schedule in the calendar.`;
   });
   await send(ctx, chat, reply);
 }
@@ -326,7 +375,7 @@ async function tick(ctx) {
   if (!(await ctx.telegram.get()).token) return 0; // Telegram not set up yet: nothing to send
   const now = ctx.now();
   const z = zoned(now, ctx.cfg.tz);
-  const out = await ctx.store.transact((s) => {
+  const out = await tx(ctx, (s) => {
     if (s.pruned !== z.date) {
       const cut = new Date(z.date + 'T12:00:00Z');
       cut.setUTCDate(cut.getUTCDate() - 60);
@@ -346,7 +395,7 @@ async function tick(ctx) {
         const key = `${ev.id}:${pid}`;
         if (!p || !p.chatId || s.sent[key] === z.date) continue;
         s.sent[key] = z.date; // mark before sending: at most once
-        let text = `${ICONS[ev.category] || '📌'} ${ev.title}`;
+        let text = `${iconOf(s, ev.category)} ${ev.title}`;
         if (ev.note) text += `\n${ev.note}`;
         const others = ev.who.filter((x) => x !== pid)
           .map((x) => s.people.find((q) => q.id === x)).filter(Boolean).map((q) => q.name);
@@ -361,6 +410,6 @@ async function tick(ctx) {
 }
 
 module.exports = {
-  ICONS, defaultState, zoned, handleApi, handleTelegramUpdate, tick,
-  safeEq, sessionToken, webhookSecret,
+  DEFAULT_HABITS, defaultState, migrate, zoned, handleApi, handleTelegramUpdate, tick,
+  safeEq, webhookSecret,
 };

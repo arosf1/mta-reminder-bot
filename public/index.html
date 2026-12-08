@@ -1,10 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Our calendar</title>
+<title>My calendar</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')==='dark'?'dark':'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
 <style>
 :root{--bg:#f6f6f4;--card:#fff;--fg:#1c1c1a;--mut:#6b6b66;--line:#e4e4df;--p0:#3b82f6;--p1:#ec4899;--acc:#1c1c1a;--accfg:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1d;--fg:#f0f0ec;--mut:#9a9a93;--line:#33332f;--acc:#f0f0ec;--accfg:#141413}}
+:root[data-theme=dark]{--bg:#141413;--card:#1f1f1d;--fg:#f0f0ec;--mut:#9a9a93;--line:#33332f;--acc:#f0f0ec;--accfg:#141413;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
 [hidden]{display:none!important}
@@ -47,27 +48,19 @@ input[type=text],input[type=time],input[type=date],input[type=password],select,t
 .person:first-of-type{border-top:0}
 .mut{color:var(--mut);font-size:13px}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--acc);color:var(--accfg);padding:8px 14px;border-radius:9px;z-index:9}
-#login{max-width:340px;margin:18vh auto;padding:0 16px}
-#login h1{font-size:22px;margin-bottom:14px}
+.hrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.hrow input.ic{width:64px;text-align:center}
 </style></head><body>
 
-<div id="login" hidden>
-  <h1>📅 Our calendar</h1>
-  <form id="loginform">
-    <input id="pw" type="password" placeholder="Password" autocomplete="current-password" required>
-    <div class="row"><button class="btn pri" type="submit">Log in</button><span id="loginerr" class="mut"></span></div>
-  </form>
-</div>
-
-<div id="app" hidden>
+<div id="app">
   <header>
-    <h1>📅 Our calendar</h1>
+    <h1>📅 My calendar</h1>
     <button class="btn" id="prev" aria-label="Previous week">‹</button>
     <button class="btn" id="todaybtn">Today</button>
     <button class="btn" id="next" aria-label="Next week">›</button>
     <strong id="range"></strong>
     <span class="sp"></span>
     <span class="chips" id="filters"></span>
+    <button class="btn" id="theme" aria-label="Toggle light/dark">🌙</button>
     <button class="btn pri" id="add">+ New</button>
     <button class="btn" id="gear" aria-label="Settings">⚙</button>
   </header>
@@ -92,7 +85,7 @@ const h = (tag, props = {}, ...kids) => {
   for (const kid of kids.flat()) if (kid != null) el.append(kid);
   return el;
 };
-const ICON = {pills:'💊', bible:'📖', meal:'🍽️', rest:'😴', other:'📌'};
+const icon = id => ((S.habits.find(x => x.id === id)) || {icon: '📌'}).icon;
 const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 let S = null, weekOffset = 0, filter = 'all';
 
@@ -100,20 +93,22 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000);
 }
-function showLogin() { S = null; $('#app').hidden = true; $('#login').hidden = false; }
-function showApp() { $('#login').hidden = true; $('#app').hidden = false; }
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch (e) {}
+  $('#theme').textContent = t === 'dark' ? '☀️' : '🌙';
+}
 
 async function api(method, path, body) {
   const r = await fetch('/api/' + path, {method, headers: {'Content-Type': 'application/json'},
     body: body ? JSON.stringify(body) : undefined});
-  if (r.status === 401) { showLogin(); throw new Error('auth'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Something went wrong');
   return j;
 }
 async function load() {
-  try { S = await api('GET', 'state'); showApp(); render(); }
-  catch (e) { if (e.message !== 'auth') toast(e.message); }
+  try { S = await api('GET', 'state'); render(); }
+  catch (e) { toast(e.message); }
 }
 const pidx = id => S.people.findIndex(p => p.id === id);
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -125,12 +120,13 @@ function render() {
   const f = d => d.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
   $('#range').textContent = f(base) + ' – ' + f(end) + ' ' + end.getFullYear();
 
-  $('#filters').replaceChildren(
+  $('#filters').replaceChildren(...(S.people.length < 2 ? [] : [
     h('button', {class: 'chip' + (filter === 'all' ? ' on' : ''), onclick: () => { filter = 'all'; render(); }}, 'All'),
     ...S.people.map((p, i) => h('button', {class: 'chip' + (filter == p.id ? ' on' : ''), onclick: () => { filter = p.id; render(); }},
-      h('i', {class: 'dot p' + i}), p.name)));
+      h('i', {class: 'dot p' + i}), p.name))]));
 
-  const unlinked = S.people.filter(p => !p.linked).map(p => p.name);
+  const solo = S.people.length < 2;
+  const unlinked = S.people.filter(p => !p.linked).map(p => solo ? 'you' : p.name);
   const noBot = !(S.telegram && S.telegram.configured);
   $('#notice').hidden = !noBot && !unlinked.length;
   $('#notice').textContent = noBot
@@ -149,8 +145,8 @@ function render() {
       h('h3', {}, DAYS[i] + ' ' + d.getDate()),
       evs.length ? evs.map(e => h('button', {class: 'ev' + (e.active ? '' : ' off'), onclick: () => openEvent(e)},
         h('span', {class: 't'}, e.time),
-        h('span', {class: 'ti'}, ICON[e.category] + ' ' + e.title),
-        h('span', {class: 'ds'}, e.who.map(pid => {
+        h('span', {class: 'ti'}, icon(e.category) + ' ' + e.title),
+        h('span', {class: 'ds'}, solo ? (isToday && doneSet.has(e.id + ':' + e.who[0]) ? '✅' : '') : e.who.map(pid => {
           const ok = isToday && doneSet.has(e.id + ':' + pid);
           return h('i', {class: 'dot p' + pidx(pid) + (ok ? ' ok' : (isToday ? ' wait' : ''))});
         })))) : h('div', {class: 'empty'}, '—')));
@@ -165,11 +161,25 @@ function openEvent(e) {
   let mode = d.date ? 'once' : (d.days.length === 7 ? 'daily' : 'days');
   const dlg = $('#evdlg');
 
-  const title = h('input', {type: 'text', required: true, maxlength: 120, value: d.title, placeholder: 'What should we remember?'});
+  const title = h('input', {type: 'text', required: true, maxlength: 120, value: d.title, placeholder: 'What should I remember?'});
   const time = h('input', {type: 'time', required: true, value: d.time});
-  const cat = h('select', {}, Object.keys(ICON).map(k => h('option', {value: k, selected: k === d.category}, ICON[k] + ' ' + k)));
-  const presets = [['pills', 'Pills / vitamins'], ['bible', 'Bible reading plan'], ['meal', 'Meal'], ['rest', 'Rest']]
-    .map(([k, t]) => h('button', {type: 'button', class: 'chip', onclick: () => { cat.value = k; if (!title.value.trim()) title.value = t; }}, ICON[k] + ' ' + t));
+  let category = S.habits.some(x => x.id === d.category) ? d.category : 'other';
+  const habitRow = h('div', {class: 'chips'});
+  const drawHabits = () => habitRow.replaceChildren(...S.habits.map(x => h('button', {type: 'button',
+    class: 'chip' + (x.id === category ? ' on' : ''),
+    onclick: () => { category = x.id; if (!title.value.trim() && x.id !== 'other') title.value = x.name; drawHabits(); }}, x.icon + ' ' + x.name)));
+  const newIcon = h('input', {type: 'text', class: 'ic', maxlength: 8, placeholder: '✨', value: '✨', style: 'width:64px;text-align:center'});
+  const newName = h('input', {type: 'text', maxlength: 40, placeholder: 'New habit, e.g. Drink water'});
+  const addHabit = async () => {
+    if (!newName.value.trim()) return;
+    try {
+      const r = await api('POST', 'habits', {name: newName.value.trim(), icon: newIcon.value.trim()});
+      S = r; category = r.created; newName.value = ''; drawHabits();
+    } catch (err) { toast(err.message); }
+  };
+  newName.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); addHabit(); } });
+  const newRow = h('div', {class: 'hrow'}, newIcon, newName, h('button', {type: 'button', class: 'btn', onclick: addHabit}, '➕ Add'));
+  drawHabits();
 
   const dayBoxes = DAYS.map((n, i) => h('label', {class: 'chip'}, h('input', {type: 'checkbox', value: i, checked: d.days.includes(i)}), n));
   const dayRow = h('div', {class: 'chips'}, dayBoxes);
@@ -178,7 +188,7 @@ function openEvent(e) {
     [['daily', 'Every day'], ['days', 'Selected days'], ['once', 'One date only']].map(([v, l]) => h('option', {value: v, selected: v === mode}, l)));
   const sync = () => { dayRow.hidden = mode !== 'days'; dateIn.hidden = mode !== 'once'; };
 
-  const whoBoxes = S.people.map((p, i) => h('label', {class: 'chip'},
+  const whoBoxes = (S.people.length < 2 ? [] : S.people).map((p, i) => h('label', {class: 'chip'},
     h('input', {type: 'checkbox', value: p.id, checked: d.who.includes(p.id)}), h('i', {class: 'dot p' + i}), p.name));
   const note = h('textarea', {rows: 2, maxlength: 300, placeholder: 'Optional note sent with the reminder'}, d.note);
   const act = h('input', {type: 'checkbox', checked: d.active});
@@ -186,22 +196,22 @@ function openEvent(e) {
   const form = h('form', {onsubmit: async ev => {
     ev.preventDefault();
     const payload = {
-      title: title.value.trim(), time: time.value, category: cat.value, note: note.value.trim(), active: act.checked,
+      title: title.value.trim(), time: time.value, category, note: note.value.trim(), active: act.checked,
       days: mode === 'daily' ? [0,1,2,3,4,5,6] : mode === 'days' ? dayBoxes.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value) : [],
       date: mode === 'once' ? dateIn.value : null,
-      who: whoBoxes.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value)};
+      who: S.people.length < 2 ? [S.people[0].id] : whoBoxes.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value)};
     try {
       if (isNew) await api('POST', 'events', payload); else await api('PUT', 'events/' + e.id, payload);
       dlg.close(); await load();
-    } catch (err) { if (err.message !== 'auth') toast(err.message); }
+    } catch (err) { toast(err.message); }
   }},
     h('h2', {}, isNew ? 'New reminder' : 'Edit reminder'),
-    h('div', {class: 'chips'}, presets),
+    h('label', {class: 'f'}, 'Habit'), habitRow, newRow,
     h('label', {class: 'f'}, 'What'), title,
     h('label', {class: 'f'}, 'Time'), time,
-    h('label', {class: 'f'}, 'Type'), cat,
     h('label', {class: 'f'}, 'Repeat'), modeSel, dayRow, dateIn,
-    h('label', {class: 'f'}, 'Who gets reminded'), h('div', {class: 'chips'}, whoBoxes),
+    S.people.length < 2 ? null : h('label', {class: 'f'}, 'Who gets reminded'),
+    S.people.length < 2 ? null : h('div', {class: 'chips'}, whoBoxes),
     h('label', {class: 'f'}, 'Note'), note,
     isNew ? null : h('label', {class: 'chip', style: 'margin-top:10px'}, act, 'Active'),
     h('div', {class: 'row'},
@@ -209,7 +219,7 @@ function openEvent(e) {
       h('button', {class: 'btn', type: 'button', onclick: () => dlg.close()}, 'Cancel'),
       isNew ? null : h('button', {class: 'btn bad', type: 'button', onclick: async () => {
         if (!confirm('Delete this reminder?')) return;
-        try { await api('DELETE', 'events/' + e.id); dlg.close(); await load(); } catch (err) { if (err.message !== 'auth') toast(err.message); }
+        try { await api('DELETE', 'events/' + e.id); dlg.close(); await load(); } catch (err) { toast(err.message); }
       }}, 'Delete')));
   sync();
   dlg.replaceChildren(form);
@@ -222,7 +232,7 @@ function openSettings() {
   const run = async (btn, fn, okMsg) => {
     btn.disabled = true;
     try { await fn(); await load(); toast(okMsg); openSettings(); }
-    catch (e) { if (e.message !== 'auth') toast(e.message); }
+    catch (e) { toast(e.message); }
     btn.disabled = false;
   };
   const tokenIn = h('input', {type: 'password', autocomplete: 'off', placeholder: '123456789:AAH… (token from @BotFather)'});
@@ -241,40 +251,56 @@ function openSettings() {
           tokenIn,
           h('div', {class: 'row'},
             h('button', {class: 'btn pri', onclick: ev => run(ev.target, () => api('POST', 'telegram', {token: tokenIn.value.trim()}), 'Bot activated')}, 'Save and activate'))));
+  const habitsBox = h('div', {class: 'person'}, h('label', {class: 'f'}, 'Habits'),
+    ...S.habits.map(x => {
+      const ic = h('input', {type: 'text', class: 'ic', value: x.icon, maxlength: 8});
+      const nm = h('input', {type: 'text', value: x.name, maxlength: 40});
+      const save = async () => {
+        try { await api('PUT', 'habits/' + x.id, {name: nm.value.trim() || x.name, icon: ic.value.trim()}); await load(); openSettings(); }
+        catch (e) { toast(e.message); }
+      };
+      ic.addEventListener('change', save); nm.addEventListener('change', save);
+      return h('div', {class: 'hrow'}, ic, nm, x.id === 'other' ? null : h('button', {class: 'btn bad', 'aria-label': 'Remove ' + x.name, onclick: async () => {
+        if (!confirm('Remove "' + x.name + '"? Its reminders stay, filed under Other.')) return;
+        try { await api('DELETE', 'habits/' + x.id); await load(); openSettings(); } catch (e) { toast(e.message); }
+      }}, '✕'));
+    }),
+    h('div', {class: 'mut'}, 'Add new habits when creating a reminder.'));
   dlg.replaceChildren(
     h('h2', {}, 'Settings'),
+    habitsBox,
     botBox,
     ...S.people.map((p, i) => {
+      const solo = S.people.length < 2;
       const name = h('input', {type: 'text', value: p.name, maxlength: 30});
       name.addEventListener('change', async () => {
         try { await api('PUT', 'people/' + p.id, {name: name.value.trim()}); await load(); }
-        catch (e) { if (e.message !== 'auth') toast(e.message); }
+        catch (e) { toast(e.message); }
       });
       let tele;
       if (p.linked) {
         tele = h('div', {class: 'row'}, h('span', {}, '✅ Connected to Telegram'),
           h('button', {class: 'btn', onclick: async () => {
-            if (!confirm('Disconnect ' + p.name + ' and create a new link?')) return;
+            if (!confirm('Disconnect and create a new link?')) return;
             try { await api('POST', 'people/' + p.id + '/reset', {}); await load(); openSettings(); }
-            catch (e) { if (e.message !== 'auth') toast(e.message); }
+            catch (e) { toast(e.message); }
           }}, 'Disconnect'));
       } else if (!p.link) {
         tele = h('div', {class: 'mut'}, 'Add your Telegram bot above to get ' + p.name + "'s connection link.");
       } else {
         const link = h('input', {type: 'text', readonly: true, value: p.link});
         tele = h('div', {},
-          h('div', {class: 'mut'}, 'Send this link to ' + p.name + '. Opening it in Telegram and pressing Start connects the chat. The link works once.'),
+          h('div', {class: 'mut'}, (solo ? 'Open this link in Telegram and press Start to connect your chat. The link works once.' : 'Send this link to ' + p.name + '. Opening it in Telegram and pressing Start connects the chat. The link works once.')),
           link,
           h('div', {class: 'row'},
             h('button', {class: 'btn', onclick: () => { link.select(); navigator.clipboard && navigator.clipboard.writeText(p.link); toast('Copied'); }}, 'Copy'),
             h('a', {class: 'btn', href: p.link, target: '_blank', rel: 'noopener'}, 'Open in Telegram')));
       }
-      return h('div', {class: 'person'}, h('label', {class: 'f'}, h('i', {class: 'dot p' + i}), ' Name'), name, tele);
+      return h('div', {class: 'person'}, solo ? null : h('label', {class: 'f'}, h('i', {class: 'dot p' + i}), ' Name'), solo ? null : name, tele);
     }),
     h('p', {class: 'mut'}, 'Timezone: ' + S.tz),
     h('div', {class: 'row'},
-      h('button', {class: 'btn pri', onclick: () => dlg.close()}, 'Close'),
-      h('button', {class: 'btn', onclick: async () => { await api('POST', 'logout', {}).catch(() => {}); dlg.close(); showLogin(); }}, 'Log out')));
+      h('button', {class: 'btn pri', onclick: () => dlg.close()}, 'Close')));
   if (!dlg.open) dlg.showModal();
 }
 
@@ -283,11 +309,8 @@ $('#next').onclick = () => { weekOffset++; render(); };
 $('#todaybtn').onclick = () => { weekOffset = 0; render(); };
 $('#add').onclick = () => openEvent(null);
 $('#gear').onclick = openSettings;
-$('#loginform').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: $('#pw').value})});
-  if (r.ok) { $('#pw').value = ''; $('#loginerr').textContent = ''; load(); } else $('#loginerr').textContent = 'Wrong password';
-});
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+setTheme(document.documentElement.dataset.theme);
 setInterval(() => { if (S && !document.hidden && !document.querySelector('dialog[open]')) load(); }, 30000);
 load();
 </script></body></html>

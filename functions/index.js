@@ -3,15 +3,15 @@ const admin = require('firebase-admin');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { defineSecret, defineString } = require('firebase-functions/params');
+const { defineString } = require('firebase-functions/params');
 const core = require('./core');
 
 admin.initializeApp();
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
 
-// The only deploy-time secret. The Telegram bot token is optional and is added
-// later from the app's settings (stored in Firestore, server access only).
-const APP_PASSWORD = defineSecret('APP_PASSWORD');
+// No deploy-time secrets. The calendar has no login, and the optional Telegram
+// bot token is added later from the app's settings (stored in Firestore,
+// server access only).
 const BOT_TIMEZONE = defineString('BOT_TIMEZONE', { default: 'Africa/Porto-Novo' });
 
 const db = admin.firestore();
@@ -67,39 +67,20 @@ function makeCtx() {
       return makeTg(token)(method, params);
     },
     now: () => new Date(),
-    cfg: {
-      tz: BOT_TIMEZONE.value(),
-      // read lazily: only the `api` function has the password bound
-      get password() { return APP_PASSWORD.value(); },
-    },
+    cfg: { tz: BOT_TIMEZONE.value() },
   };
 }
 
-function parseCookies(header) {
-  const out = {};
-  for (const part of String(header || '').split(';')) {
-    const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
-  }
-  return out;
-}
-
-// Firebase Hosting only forwards a cookie named __session to functions.
-exports.api = onRequest({ secrets: [APP_PASSWORD] }, async (req, res) => {
+exports.api = onRequest(async (req, res) => {
   const out = await core.handleApi(makeCtx(), {
     method: req.method,
     path: req.path,
     body: req.body,
     contentType: req.get('content-type'),
-    session: parseCookies(req.headers.cookie).__session,
     host: req.get('x-forwarded-host') || req.get('host'),
   });
-  res.set('Cache-Control', 'private'); // required for Set-Cookie to pass through Hosting
+  res.set('Cache-Control', 'private, no-store');
   res.set('X-Content-Type-Options', 'nosniff');
-  if (out.session !== undefined) {
-    res.append('Set-Cookie',
-      `__session=${out.session}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${out.session ? 2592000 : 0}`);
-  }
   res.status(out.status).json(out.body);
 });
 

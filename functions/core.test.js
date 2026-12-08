@@ -7,7 +7,15 @@ const TOKEN = '123456789:' + 'A'.repeat(35);
 const NEW_TOKEN = '987654321:' + 'N'.repeat(35); // another bot ("newbot")
 const BAD_TOKEN = '000000000:' + 'B'.repeat(35); // Telegram rejects this one
 
-function makeCtx(startIso = '2026-12-08T07:30:00Z', withBot = true) {
+// Default seed: a two-person state (the multi-person code paths still work, the UI just hides it for one person).
+function duoState() {
+  const d = core.defaultState();
+  d.people.push({ id: 2, name: 'Partner', chatId: null, code: 'abcd1234' });
+  return d;
+}
+const SOLO = Symbol('solo');
+
+function makeCtx(startIso = '2026-12-08T07:30:00Z', withBot = true, seed = duoState) {
   let state = null;
   let tgc = withBot ? { token: TOKEN, username: 'testbot' } : {};
   const calls = [];
@@ -21,7 +29,7 @@ function makeCtx(startIso = '2026-12-08T07:30:00Z', withBot = true) {
   const ctx = {
     store: {
       async transact(fn) {
-        const s = state ? JSON.parse(JSON.stringify(state)) : core.defaultState();
+        const s = state ? JSON.parse(JSON.stringify(state)) : (seed === SOLO ? core.defaultState() : seed());
         const res = fn(s);
         state = s;
         return res;
@@ -34,13 +42,13 @@ function makeCtx(startIso = '2026-12-08T07:30:00Z', withBot = true) {
       return makeTg(tgc.token)(method, params);
     },
     now: () => clock.t,
-    cfg: { password: 'pw', tz: 'Africa/Porto-Novo' },
+    cfg: { tz: 'Africa/Porto-Novo' },
   };
   return { ctx, calls, clock, get state() { return state; }, get tgc() { return tgc; } };
 }
 
-const api = (ctx, method, path, body, session = core.sessionToken('pw')) =>
-  core.handleApi(ctx, { method, path, body, contentType: 'application/json', session, host: 'x.web.app' });
+const api = (ctx, method, path, body) =>
+  core.handleApi(ctx, { method, path, body, contentType: 'application/json', host: 'x.web.app' });
 
 const upd = (chat, text) => ({ message: { chat: { id: chat, type: 'private' }, text } });
 const sentTo = (calls, chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat);
@@ -52,17 +60,64 @@ test('timezone conversion: 07:30Z is 08:30 in Porto-Novo (UTC+1)', () => {
   assert.deepEqual([late.date, late.hhmm, late.weekday], ['2026-12-09', '00:30', 2]);
 });
 
-test('auth: login, wrong password, protected routes, CSRF guard', async () => {
+test('no login needed; JSON-only guard on writes', async () => {
   const { ctx } = makeCtx();
-  assert.equal((await api(ctx, 'GET', '/api/state', null, '')).status, 401);
-  const bad = await api(ctx, 'POST', '/api/login', { password: 'nope' }, '');
-  assert.equal(bad.status, 401);
-  const good = await api(ctx, 'POST', '/api/login', { password: 'pw' }, '');
-  assert.equal(good.status, 200);
-  assert.equal(good.session, core.sessionToken('pw'));
-  const noJson = await core.handleApi(ctx, { method: 'POST', path: '/api/events', body: {}, contentType: 'text/plain', session: good.session });
+  assert.equal((await api(ctx, 'GET', '/api/state')).status, 200);
+  const noJson = await core.handleApi(ctx, { method: 'POST', path: '/api/events', body: {}, contentType: 'text/plain' });
   assert.equal(noJson.status, 415);
-  assert.equal((await api(ctx, 'POST', '/api/logout', {})).session, '');
+  assert.equal((await api(ctx, 'GET', '/api/login')).status, 404);
+});
+
+test('solo by default: one person, auto-assigned to events, 5 default habits', async () => {
+  const { ctx } = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  const r = await api(ctx, 'GET', '/api/state');
+  assert.equal(r.body.people.length, 1);
+  assert.deepEqual(r.body.habits.map((h) => h.id), ['pills', 'bible', 'meal', 'rest', 'other']);
+  const c = await api(ctx, 'POST', '/api/events', { title: 'Walk', time: '09:00', days: [1] }); // no "who" needed
+  assert.deepEqual(c.body.events.at(-1).who, [1]);
+});
+
+test('habits: add, rename, use in events, remove falls back to Other', async () => {
+  const { ctx } = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  const a = await api(ctx, 'POST', '/api/habits', { name: '  Drink water ', icon: '💧' });
+  assert.equal(a.status, 200);
+  assert.equal(a.body.created, 'h1');
+  assert.deepEqual(a.body.habits.at(-1), { id: 'h1', name: 'Drink water', icon: '💧' });
+  assert.equal((await api(ctx, 'POST', '/api/habits', { name: ' ' })).status, 400);
+  assert.equal((await api(ctx, 'POST', '/api/habits', { name: 'x' })).body.habits.at(-1).icon, '✨');
+  const e = await api(ctx, 'POST', '/api/events', { title: 'Water', time: '10:00', days: [1], category: 'h1' });
+  assert.equal(e.body.events.at(-1).category, 'h1');
+  const bogus = await api(ctx, 'POST', '/api/events', { title: 'Q', time: '10:00', days: [1], category: 'nope' });
+  assert.equal(bogus.body.events.at(-1).category, 'other');
+  const ren = await api(ctx, 'PUT', '/api/habits/h1', { name: 'Water', icon: '🥤' });
+  assert.equal(ren.body.habits.find((h) => h.id === 'h1').icon, '🥤');
+  assert.equal((await api(ctx, 'PUT', '/api/habits/zzz', { name: 'x' })).status, 404);
+  assert.equal((await api(ctx, 'DELETE', '/api/habits/other')).status, 400);
+  const del = await api(ctx, 'DELETE', '/api/habits/h1');
+  assert.ok(!del.body.habits.some((h) => h.id === 'h1'));
+  assert.equal(del.body.events.find((x) => x.title === 'Water').category, 'other');
+  const b = await api(ctx, 'POST', '/api/habits', { name: 'Again' });
+  assert.equal(b.body.created, 'h3', 'ids are never reused');
+});
+
+test('custom habit icon shows in the reminder text', async () => {
+  const t = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  await api(t.ctx, 'POST', '/api/habits', { name: 'Water', icon: '💧' });
+  await api(t.ctx, 'POST', '/api/events', { title: 'Drink', time: '08:30', days: [1], category: 'h1' });
+  await core.handleTelegramUpdate(t.ctx, upd(111, '/start ' + t.state.people[0].code));
+  t.calls.length = 0;
+  assert.equal(await core.tick(t.ctx), 1);
+  assert.equal(sentTo(t.calls, 111)[0].params.text, '💧 Drink');
+});
+
+test('migration from the old two-person data (no habits)', async () => {
+  const t = makeCtx();
+  await t.ctx.store.transact((s) => { delete s.habits; delete s.nextHabitId; s.events[0].who = [1, 2]; s.events[1].who = [2]; });
+  const r = await api(t.ctx, 'GET', '/api/state');
+  assert.equal(r.body.people.length, 1);
+  assert.equal(r.body.habits.length, 5);
+  assert.deepEqual(r.body.events[0].who, [1]);
+  assert.deepEqual(r.body.events[1].who, [1], 'events left with nobody go to the first person');
 });
 
 test('state has seed data and a deep link per unlinked person', async () => {
@@ -129,7 +184,6 @@ test('adding the bot token later activates reminders and links', async () => {
   assert.equal(hook.params.url, 'https://x.web.app/telegram');
   assert.equal(hook.params.secret_token, core.webhookSecret(TOKEN));
   assert.ok(!JSON.stringify(ok.body).includes(TOKEN), 'token never sent back to the browser');
-  assert.equal((await api(t.ctx, 'POST', '/api/telegram', {}, 'bad')).status, 401);
 });
 
 test('re-activate with the stored token; switching bots unlinks chats; removing clears all', async () => {

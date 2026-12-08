@@ -46,7 +46,6 @@ jobs:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           PROJECT: ${{ secrets.FIREBASE_PROJECT_ID }}
-          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
         run: |
           set -euo pipefail
           # Prefer the service account key; otherwise use the `firebase login:ci` token.
@@ -67,16 +66,7 @@ jobs:
             export FIREBASE_TOKEN="$TOKEN"
             echo "Deploying with the firebase login:ci token (deprecated)"
           fi
-          if [ -z "$APP_PASSWORD" ]; then
-            echo "::warning::APP_PASSWORD secret is empty; the function that checks logins needs it to exist in Firebase already."
-          fi
           npm install -g firebase-tools
-
-          # Store the app password in Firebase (Secret Manager) when provided.
-          # The Telegram bot token is NOT needed here: add it later in the app's settings.
-          if [ -n "$APP_PASSWORD" ]; then
-            printf '%s' "$APP_PASSWORD" | firebase functions:secrets:set APP_PASSWORD --data-file - --project "$PROJECT" --force --non-interactive
-          fi
 
           firebase deploy --project "$PROJECT" --non-interactive --force
           rm -f "$RUNNER_TEMP/sa.json"
