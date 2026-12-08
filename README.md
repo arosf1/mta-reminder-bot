@@ -37,6 +37,29 @@ API, the Telegram bot and a once-a-minute reminder check.
    - send each person their Telegram link; opening it and pressing Start
      connects their chat.
 
+## Automatic deploys from GitHub (optional)
+
+`.github/workflows/deploy.yml` runs the tests and deploys to Firebase on every
+push to `main`. One-time setup:
+
+1. Do steps 1 of "Deploy" above (project, Blaze, Firestore).
+2. In Google Cloud Console > IAM > Service Accounts, create a service account
+   for deploys and grant it these roles: Firebase Admin, Cloud Functions Admin,
+   Cloud Scheduler Admin, Secret Manager Admin, Service Account User, Artifact
+   Registry Administrator. Create a JSON key for it.
+   (If a run fails on permissions, its log names the missing role.)
+3. In the GitHub repo > Settings > Secrets and variables > Actions, add
+   repository secrets:
+   - `FIREBASE_SERVICE_ACCOUNT`: the full contents of the JSON key
+   - `FIREBASE_PROJECT_ID`: your Firebase project id
+   - `TELEGRAM_BOT_TOKEN`: the token from @BotFather
+   - `APP_PASSWORD`: the password you both use
+4. Push to `main` (or run the workflow from the Actions tab). The workflow
+   stores the two app secrets in Firebase and deploys everything.
+5. Then do step 7 of "Deploy": open the site, press **Activate Telegram bot**.
+
+Until the first two secrets exist, the workflow only runs the tests.
+
 ## Notes
 
 - Reminders are checked every minute by Cloud Scheduler (1 job, within the 3 free).
