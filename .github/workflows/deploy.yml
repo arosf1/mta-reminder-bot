@@ -53,8 +53,13 @@ jobs:
           if [ -n "$SA" ]; then
             printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
             export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+            echo "Deploying with the service account key"
           else
             export FIREBASE_TOKEN="$TOKEN"
+            echo "Deploying with the firebase login:ci token (deprecated)"
+          fi
+          if [ -z "$APP_PASSWORD" ]; then
+            echo "::warning::APP_PASSWORD secret is empty; the function that checks logins needs it to exist in Firebase already."
           fi
           npm install -g firebase-tools
 
