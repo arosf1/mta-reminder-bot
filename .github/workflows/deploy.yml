@@ -53,6 +53,15 @@ jobs:
           if [ -n "$SA" ]; then
             printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
             export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+            # Check the key is a complete service account JSON before using it.
+            if ! jq -e '.type == "service_account" and (.private_key | startswith("-----BEGIN")) and (.client_email | length > 0)' "$RUNNER_TEMP/sa.json" > /dev/null 2>&1; then
+              echo "::error::FIREBASE_SERVICE_ACCOUNT is not a valid service account JSON key. Paste the ENTIRE contents of the downloaded .json file, from the first { to the last }, with no quotes or extra text."
+              exit 1
+            fi
+            echo "Service account: $(jq -r .client_email "$RUNNER_TEMP/sa.json") (key project: $(jq -r .project_id "$RUNNER_TEMP/sa.json"))"
+            if [ "$(jq -r .project_id "$RUNNER_TEMP/sa.json")" != "$PROJECT" ]; then
+              echo "::warning::The key belongs to a different project than FIREBASE_PROJECT_ID."
+            fi
             echo "Deploying with the service account key"
           else
             export FIREBASE_TOKEN="$TOKEN"
