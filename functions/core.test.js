@@ -275,3 +275,25 @@ test('old sent/done entries are pruned after 60 days', async () => {
   assert.equal(t.state.done['1:1:2026-01-01'], undefined);
   assert.ok(t.state.done['1:1:2026-12-01']);
 });
+
+test('bot: /add /list /del with times, days, dates and #habit', async () => {
+  const t = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  await t.ctx.store.transact(() => {});
+  await core.handleTelegramUpdate(t.ctx, upd(111, '/start ' + t.state.people[0].code));
+  const say = async (txt) => { t.calls.length = 0; await core.handleTelegramUpdate(t.ctx, upd(111, txt)); return sentTo(t.calls, 111)[0].params.text; };
+  assert.match(await say('/add 18:30 Drink water'), /Added ✅ #7: 18:30 📌 Drink water \(every day\)/);
+  assert.match(await say('/add 8:05 mon-fri Gym #meal'), /#8: 08:05 🍽️ Gym \(Mon,Tue,Wed,Thu,Fri\)/);
+  assert.match(await say('/add 09:00 25/12 Call mum'), /#9: 09:00 📌 Call mum \(2026-12-25\)/);
+  assert.match(await say('/add 09:00 01/01 New year'), /2027-01-01/);
+  assert.match(await say('/add 09:00 2026-01-01 Old'), /in the past/);
+  assert.match(await say('/add soon water'), /Start with the time/);
+  assert.match(await say('/add 18:30'), /What should I remind/);
+  assert.match(await say('/add 18:30 weekend #bible Read'), /📖 Read \(Sat,Sun\)/);
+  const list = await say('/list');
+  assert.match(list, /7\. 18:30 📌 Drink water \(every day\)/);
+  assert.match(await say('/del 7'), /Removed: 18:30 Drink water/);
+  assert.match(await say('/del 7'), /No reminder with that number/);
+  assert.match(await say('/help'), /\/add 18:30/);
+  const s = await api(t.ctx, 'GET', '/api/state');
+  assert.ok(s.body.events.some((e) => e.title === 'Gym' && e.category === 'meal'));
+});

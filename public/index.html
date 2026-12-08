@@ -48,7 +48,7 @@ input[type=text],input[type=time],input[type=date],input[type=password],select,t
 .person:first-of-type{border-top:0}
 .mut{color:var(--mut);font-size:13px}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--acc);color:var(--accfg);padding:8px 14px;border-radius:9px;z-index:9}
-.hrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.hrow input.ic{width:64px;text-align:center}
+a.btn{text-decoration:none;display:inline-block}.hrow .btn{white-space:nowrap}.hrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.hrow input.ic{width:64px;text-align:center}
 </style></head><body>
 
 <div id="app">
@@ -62,6 +62,7 @@ input[type=text],input[type=time],input[type=date],input[type=password],select,t
     <span class="chips" id="filters"></span>
     <button class="btn" id="theme" aria-label="Toggle light/dark">🌙</button>
     <button class="btn pri" id="add">+ New</button>
+    <a class="btn" href="/help.html" aria-label="Help" title="How to use">?</a>
     <button class="btn" id="gear" aria-label="Settings">⚙</button>
   </header>
   <div id="notice" hidden></div>
@@ -286,7 +287,7 @@ function openSettings() {
             catch (e) { toast(e.message); }
           }}, 'Disconnect'));
       } else if (!p.link) {
-        tele = h('div', {class: 'mut'}, 'Add your Telegram bot above to get ' + p.name + "'s connection link.");
+        tele = h('div', {class: 'mut'}, 'Add your Telegram bot above to get ' + (solo ? 'your' : p.name + "'s") + ' connection link.');
       } else {
         const link = h('input', {type: 'text', readonly: true, value: p.link});
         tele = h('div', {},

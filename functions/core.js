@@ -270,6 +270,13 @@ async function handleApi(ctx, r) {
       } catch (e) {
         throw new Bad('Could not activate the bot: ' + e.message);
       }
+      await ctx.makeTg(token)('setMyCommands', { commands: [
+        { command: 'today', description: 'Your day' },
+        { command: 'list', description: 'All reminders' },
+        { command: 'add', description: 'Add: /add 18:30 Drink water' },
+        { command: 'del', description: 'Remove: /del NUMBER' },
+        { command: 'help', description: 'How to use' },
+      ] }).catch(() => {});
       await ctx.telegram.set({ token, username });
       if (cur.username && cur.username !== username) await unlinkEveryone(ctx); // different bot
     } else if (method === 'DELETE' && path === '/api/telegram') {
@@ -342,6 +349,86 @@ async function handleCallback(ctx, cb) {
   }
 }
 
+// ---- bot commands: /add /list /del /help
+const DAYNAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const HELP = [
+  'What I can do:',
+  '/today – your day',
+  '/list – all reminders with their numbers',
+  '/add 18:30 Drink water – every day',
+  '/add 18:30 mon,wed,fri Gym – chosen days (also mon-fri, weekdays, weekend)',
+  '/add 09:00 25/12 Call mum – one date (DD/MM or YYYY-MM-DD)',
+  'Add #habit to pick a habit, e.g. /add 07:30 Vitamin C #pills',
+  '/del 7 – remove reminder number 7',
+].join('\n');
+
+function parseDays(tok) {
+  const t = tok.toLowerCase();
+  if (['daily', 'everyday', 'every'].includes(t)) return [0, 1, 2, 3, 4, 5, 6];
+  if (t === 'weekdays') return [0, 1, 2, 3, 4];
+  if (t === 'weekend' || t === 'weekends') return [5, 6];
+  const out = new Set();
+  for (const part of t.split(',')) {
+    const [a, b] = part.split('-').map((x) => DAYNAMES.indexOf(x.slice(0, 3)));
+    if (a < 0 || (part.includes('-') && b < 0)) return null;
+    if (!part.includes('-')) out.add(a);
+    else for (let i = a; ; i = (i + 1) % 7) { out.add(i); if (i === b) break; }
+  }
+  return [...out];
+}
+
+function parseDate(tok, z) {
+  let m = tok.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return tok;
+  m = tok.match(/^(\d{1,2})\/(\d{1,2})$/);
+  if (!m) return null;
+  const mk = (y) => `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const y = Number(z.date.slice(0, 4));
+  return mk(y) >= z.date ? mk(y) : mk(y + 1);
+}
+
+// Returns { ev } or { err }
+function parseAdd(arg, s, me, z) {
+  const toks = arg.split(/\s+/).filter(Boolean);
+  const tm = (toks.shift() || '').match(/^(\d{1,2})[:h](\d{2})$/i);
+  if (!tm) return { err: 'Start with the time, e.g. /add 18:30 Drink water' };
+  const time = `${tm[1].padStart(2, '0')}:${tm[2]}`;
+  let days = [0, 1, 2, 3, 4, 5, 6];
+  let date = null;
+  if (toks.length > 1) {
+    const d = parseDate(toks[0], z);
+    const dd = d ? null : parseDays(toks[0]);
+    if (d) { date = d; toks.shift(); } else if (dd) { days = dd; toks.shift(); }
+  }
+  let category = 'other';
+  const words = [];
+  for (const w of toks) {
+    const hit = w.startsWith('#') && s.habits.find((h) =>
+      [h.id, h.name.toLowerCase().replace(/[^a-z0-9]+/g, '')].some((k) => k.startsWith(w.slice(1).toLowerCase()) && w.length > 1));
+    if (hit) category = hit.id; else words.push(w);
+  }
+  const title = words.join(' ');
+  if (!title) return { err: 'What should I remind you about? e.g. /add 18:30 Drink water' };
+  if (date && date < z.date) return { err: 'That date is in the past.' };
+  try {
+    return { ev: cleanEvent({ title, time, days, date, who: [me.id], category }, s) };
+  } catch (e) {
+    if (e instanceof Bad) return { err: e.message };
+    throw e;
+  }
+}
+
+const whenText = (ev) => (ev.date ? ev.date
+  : ev.days.length === 7 ? 'every day'
+    : ev.days.map((d) => DAYNAMES[d][0].toUpperCase() + DAYNAMES[d].slice(1)).join(','));
+
+function listText(s, me) {
+  const rows = s.events.filter((e) => e.who.includes(me.id))
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map((e) => `${e.id}. ${e.time} ${iconOf(s, e.category)} ${e.title} (${whenText(e)})${e.active === false ? ' – off' : ''}`);
+  return rows.length ? 'Your reminders:\n' + rows.join('\n') + '\n\n/del NUMBER removes one.' : 'No reminders yet. Try /add 18:30 Drink water';
+}
+
 async function handleTelegramUpdate(ctx, u) {
   if (u.callback_query) return handleCallback(ctx, u.callback_query);
   const msg = u.message;
@@ -360,11 +447,26 @@ async function handleTelegramUpdate(ctx, u) {
       for (const q of s.people) if (q !== p && q.chatId === chat) q.chatId = null;
       p.chatId = chat;
       p.code = newCode(); // single use
-      return `Connected ✅ You'll get your reminders here. /today shows your day.`;
+      return `Connected ✅ You'll get your reminders here.\n\n${HELP}`;
     }
     if (!me) return 'Open the link from the calendar settings to connect this chat.';
     if (cmd === '/today') return todayText(s, me, z);
-    return `Hi! /today shows your day. Edit the schedule in the calendar.`;
+    if (cmd === '/list') return listText(s, me);
+    if (cmd === '/add') {
+      const r = parseAdd(arg, s, me, z);
+      if (r.err) return r.err;
+      r.ev.id = s.nextId++;
+      s.events.push(r.ev);
+      return `Added ✅ #${r.ev.id}: ${r.ev.time} ${iconOf(s, r.ev.category)} ${r.ev.title} (${whenText(r.ev)})`;
+    }
+    if (cmd === '/del') {
+      const id = Number(arg.replace(/^#/, ''));
+      const i = s.events.findIndex((e) => e.id === id && e.who.includes(me.id));
+      if (!Number.isInteger(id) || i < 0) return 'No reminder with that number. /list shows them.';
+      const [gone] = s.events.splice(i, 1);
+      return `Removed: ${gone.time} ${gone.title}`;
+    }
+    return HELP;
   });
   await send(ctx, chat, reply);
 }
