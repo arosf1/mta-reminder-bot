@@ -58,7 +58,14 @@ push to `main`. One-time setup:
    stores the two app secrets in Firebase and deploys everything.
 5. Then do step 7 of "Deploy": open the site, press **Activate Telegram bot**.
 
-Until the first two secrets exist, the workflow only runs the tests.
+**Shortcut with the Firebase CLI instead of a service account:** on your
+computer run `firebase login:ci`, sign in, and copy the token it prints. Add it
+as the repository secret `FIREBASE_TOKEN` (instead of
+`FIREBASE_SERVICE_ACCOUNT`). Google marks this method as deprecated, and the
+token carries your own access, so keep it private.
+
+Until the project id and one of those two credentials exist, the workflow only
+runs the tests.
 
 ## Notes
 
