@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>How to use My calendar</title>
+<title>How to use Tolani habits tracker</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')==='dark'?'dark':'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
 <style>
 :root{--bg:#f6f6f4;--card:#fff;--fg:#1c1c1a;--mut:#6b6b66;--line:#e4e4df;--acc:#1c1c1a;--accfg:#fff;--tg:#e7f3ff;--me:#d9fdd3}
@@ -34,8 +34,8 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 </style></head><body>
 <header><a class="btn" href="/">← Calendar</a><strong>How to use</strong></header>
 <main>
-<h1>How to use My calendar</h1>
-<p class="mut">A calendar for your daily habits. The Telegram bot sends the reminders; you can manage everything from the app or from the bot.</p>
+<h1>How to use Tolani habits tracker</h1>
+<p class="mut">Your daily habits and their reminders. Manage everything from the app or from the Telegram bot.</p>
 
 <h2 id="app">1. The app</h2>
 <figure><img src="help/app-week.png" alt="The week view with numbered markers">
@@ -45,7 +45,7 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 <li><span class="badge">2</span> <strong>Today</strong> jumps back to the current week.</li>
 <li><span class="badge">3</span> <strong>🌙 / ☀️</strong> switches between dark and light. The choice is remembered on that device.</li>
 <li><span class="badge">4</span> <strong>+ New</strong> creates a reminder.</li>
-<li><span class="badge">5</span> <strong>⚙</strong> opens the settings (habits and Telegram bot). The <strong>?</strong> button next to it opens this page.</li>
+<li><span class="badge">5</span> <strong>⚙</strong> opens the settings (habits). The <strong>?</strong> button next to it opens this page.</li>
 <li><span class="badge">6</span> <strong>Tap any reminder</strong> to edit it, switch it off or delete it. On today's reminders a ✅ appears once you tapped Done in Telegram.</li>
 </ol>
 
@@ -67,20 +67,11 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 <ul>
 <li>Change an emoji or a name directly in the list; it saves when you leave the field.</li>
 <li><strong>✕</strong> removes a habit. Its reminders are kept and filed under 📌 Other. "Other" cannot be removed.</li>
-<li>Below, the <strong>Telegram bot</strong> box (see next section).</li>
 </ul></div>
 
 <figure style="max-width:260px"><img src="help/app-mobile-dark.png" alt="Phone view in dark mode"><figcaption>On a phone the days stack in one column. Shown here in dark mode.</figcaption></figure>
 
-<h2 id="connect">2. Connect Telegram (once)</h2>
-<ol>
-<li>In Telegram, talk to <strong>@BotFather</strong>, send <code>/newbot</code>, name your bot and copy the token it gives you.</li>
-<li>Open the app from <strong>tolani-reminder.web.app</strong>, click <strong>⚙</strong>, paste the token in the "Telegram bot" box and press <strong>Save and activate</strong>.</li>
-<li>A link appears. Press <strong>Open in Telegram</strong>, then <strong>Start</strong> in the chat. The bot answers "Connected ✅".</li>
-</ol>
-<p class="mut">The link works once. If you ever need a new one: ⚙ → Disconnect. To switch to another bot, paste its token and press Save / re-activate.</p>
-
-<h2 id="bot">3. Using the bot</h2>
+<h2 id="bot">2. Using the bot</h2>
 <h3>Reminders</h3>
 <p>At the set time the bot sends a message. Tap <strong>✅ Done</strong> to tick it off: the message gets a ✅ and the calendar shows it.</p>
 <div class="chat">
@@ -118,7 +109,7 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 </div>
 <p class="mut">The chat bubbles above only illustrate how a conversation looks. Habits you create yourself can be picked the same way: <code>#drink</code> matches a habit named "Drink water".</p>
 
-<h2 id="faq">4. Good to know</h2>
+<h2 id="faq">3. Good to know</h2>
 <ul>
 <li>Changes made in the app or in the bot show up in both. The app refreshes every 30 seconds.</li>
 <li>There is no password: keep the address to yourself.</li>
