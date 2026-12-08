@@ -293,7 +293,11 @@ test('bot: /add /list /del with times, days, dates and #habit', async () => {
   assert.match(list, /7\. 18:30 📌 Drink water \(every day\)/);
   assert.match(await say('/del 7'), /Removed: 18:30 Drink water/);
   assert.match(await say('/del 7'), /No reminder with that number/);
-  assert.match(await say('/help'), /\/add 18:30/);
+  const help = await say('/help');
+  assert.match(help, /\/add 18:30 Drink water/);
+  assert.match(help, /#pills 💊 Pills \/ vitamins/);
+  assert.match(help, /#bible 📖 Bible reading plan/);
+  assert.match(await say('hello?'), /Commands/);
   const s = await api(t.ctx, 'GET', '/api/state');
   assert.ok(s.body.events.some((e) => e.title === 'Gym' && e.category === 'meal'));
 });

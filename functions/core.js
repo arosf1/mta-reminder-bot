@@ -270,6 +270,10 @@ async function handleApi(ctx, r) {
       } catch (e) {
         throw new Bad('Could not activate the bot: ' + e.message);
       }
+      await ctx.makeTg(token)('setMyDescription', { description:
+        'Your habit reminders. I message you at the times you set in the Tolani habits tracker; tap ✅ Done to tick them off. Press Start, then send /help to see how to add and manage reminders right here.' }).catch(() => {});
+      await ctx.makeTg(token)('setMyShortDescription', { short_description:
+        'Habit reminders with a ✅ Done button. /help shows how to use me.' }).catch(() => {});
       await ctx.makeTg(token)('setMyCommands', { commands: [
         { command: 'today', description: 'Your day' },
         { command: 'list', description: 'All reminders' },
@@ -351,16 +355,33 @@ async function handleCallback(ctx, cb) {
 
 // ---- bot commands: /add /list /del /help
 const DAYNAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-const HELP = [
-  'What I can do:',
-  '/today – your day',
-  '/list – all reminders with their numbers',
-  '/add 18:30 Drink water – every day',
-  '/add 18:30 mon,wed,fri Gym – chosen days (also mon-fri, weekdays, weekend)',
-  '/add 09:00 25/12 Call mum – one date (DD/MM or YYYY-MM-DD)',
-  'Add #habit to pick a habit, e.g. /add 07:30 Vitamin C #pills',
-  '/del 7 – remove reminder number 7',
-].join('\n');
+const tagOf = (h) => (h.name.toLowerCase().match(/[a-z0-9]+/) || [h.id])[0];
+
+function helpText(s) {
+  return [
+    '📅 Tolani habits tracker',
+    'I send your reminders at the time you set. Tap ✅ Done on a reminder to tick it off. Everything you change here also shows in the web app, and the other way round.',
+    '',
+    'Commands',
+    '/today – your day (✅ done, ⬜ still to do)',
+    '/list – all your reminders, each with a number',
+    '/add – new reminder (examples below)',
+    '/del 7 – remove reminder number 7',
+    '/help – this message',
+    '',
+    'Adding a reminder: /add TIME [WHEN] TEXT',
+    '• /add 18:30 Drink water – every day',
+    '• /add 18:30 mon,wed,fri Gym – chosen days (or mon-fri, weekdays, weekend)',
+    '• /add 09:00 25/12 Call mum – one date only (DD/MM or YYYY-MM-DD)',
+    'Times are in your local time (Benin).',
+    '',
+    'Pick a habit by adding # and its name, e.g. /add 07:30 Vitamin C #pills',
+    s.habits.map((h) => `#${tagOf(h)} ${h.icon} ${h.name}`).join('\n'),
+    'Without a #habit the reminder goes under 📌 Other.',
+    '',
+    'To edit a reminder, switch it off, or create new habits, use the web app.',
+  ].join('\n');
+}
 
 function parseDays(tok) {
   const t = tok.toLowerCase();
@@ -447,7 +468,7 @@ async function handleTelegramUpdate(ctx, u) {
       for (const q of s.people) if (q !== p && q.chatId === chat) q.chatId = null;
       p.chatId = chat;
       p.code = newCode(); // single use
-      return `Connected ✅ You'll get your reminders here.\n\n${HELP}`;
+      return `Connected ✅ You'll get your reminders here.\n\n${helpText(s)}`;
     }
     if (!me) return 'Open the link from the calendar settings to connect this chat.';
     if (cmd === '/today') return todayText(s, me, z);
@@ -466,7 +487,7 @@ async function handleTelegramUpdate(ctx, u) {
       const [gone] = s.events.splice(i, 1);
       return `Removed: ${gone.time} ${gone.title}`;
     }
-    return HELP;
+    return helpText(s);
   });
   await send(ctx, chat, reply);
 }
