@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Our calendar</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--fg:#1c1c1a;--mut:#6b6b66;--line:#e4e4df;--p0:#3b82f6;--p1:#ec4899;--acc:#1c1c1a;--accfg:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1d;--fg:#f0f0ec;--mut:#9a9a93;--line:#33332f;--acc:#f0f0ec;--accfg:#141413}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+[hidden]{display:none!important}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+h1{font-size:17px;margin:0 8px 0 0}
+.sp{flex:1}
+.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:9px;padding:6px 12px;cursor:pointer}
+.btn.pri{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.btn.bad{color:#d33}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer;background:var(--card);font-size:14px}
+.chip.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.chip input{margin:0}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;padding:12px}
+@media(max-width:860px){.week{grid-template-columns:1fr}}
+.day{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 10px 4px;min-height:90px}
+.day.today{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.day h3{margin:0 0 6px;font-size:13px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.day.today h3{color:var(--fg)}
+.empty{color:var(--mut);padding:6px 0 10px}
+.ev{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:8px 2px;color:inherit;font:inherit;cursor:pointer}
+.ev .t{color:var(--mut);font-variant-numeric:tabular-nums;min-width:3.3em}
+.ev .ti{flex:1;min-width:0;overflow-wrap:break-word}
+@media(min-width:861px){
+  .ev{display:grid;grid-template-columns:1fr auto;grid-template-areas:"t d" "ti ti";gap:1px 6px;align-items:center}
+  .ev .t{grid-area:t;min-width:0}.ev .ds{grid-area:d}.ev .ti{grid-area:ti}
+}
+.ev.off{opacity:.4;text-decoration:line-through}
+.dot{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;margin-left:2px;font-size:9px;color:#fff;font-style:normal}
+.dot.p0{background:var(--p0)}.dot.p1{background:var(--p1)}
+.dot.wait{opacity:.35}.dot.ok::after{content:'✓'}
+#notice{margin:12px 12px 0;padding:10px 12px;border:1px dashed var(--line);border-radius:10px;color:var(--mut)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);padding:18px;width:min(460px,94vw)}
+dialog::backdrop{background:#0006}
+dialog h2{margin:0 0 12px;font-size:17px}
+label.f{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
+input[type=text],input[type=time],input[type=date],input[type=password],select,textarea{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.person{border-top:1px solid var(--line);padding:12px 0}
+.person:first-of-type{border-top:0}
+.mut{color:var(--mut);font-size:13px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--acc);color:var(--accfg);padding:8px 14px;border-radius:9px;z-index:9}
+#login{max-width:340px;margin:18vh auto;padding:0 16px}
+#login h1{font-size:22px;margin-bottom:14px}
+</style></head><body>
+
+<div id="login" hidden>
+  <h1>📅 Our calendar</h1>
+  <form id="loginform">
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password" required>
+    <div class="row"><button class="btn pri" type="submit">Log in</button><span id="loginerr" class="mut"></span></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>📅 Our calendar</h1>
+    <button class="btn" id="prev" aria-label="Previous week">‹</button>
+    <button class="btn" id="todaybtn">Today</button>
+    <button class="btn" id="next" aria-label="Next week">›</button>
+    <strong id="range"></strong>
+    <span class="sp"></span>
+    <span class="chips" id="filters"></span>
+    <button class="btn pri" id="add">+ New</button>
+    <button class="btn" id="gear" aria-label="Settings">⚙</button>
+  </header>
+  <div id="notice" hidden></div>
+  <main class="week" id="week"></main>
+</div>
+
+<dialog id="evdlg"></dialog>
+<dialog id="setdlg"></dialog>
+<div id="toast" hidden></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid);
+  return el;
+};
+const ICON = {pills:'💊', bible:'📖', meal:'🍽️', rest:'😴', other:'📌'};
+const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+let S = null, weekOffset = 0, filter = 'all';
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000);
+}
+function showLogin() { S = null; $('#app').hidden = true; $('#login').hidden = false; }
+function showApp() { $('#login').hidden = true; $('#app').hidden = false; }
+
+async function api(method, path, body) {
+  const r = await fetch('/api/' + path, {method, headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { showLogin(); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+async function load() {
+  try { S = await api('GET', 'state'); showApp(); render(); }
+  catch (e) { if (e.message !== 'auth') toast(e.message); }
+}
+const pidx = id => S.people.findIndex(p => p.id === id);
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+function render() {
+  const base = new Date(S.today + 'T12:00:00');
+  base.setDate(base.getDate() - ((base.getDay() + 6) % 7) + weekOffset * 7);
+  const end = new Date(base); end.setDate(end.getDate() + 6);
+  const f = d => d.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+  $('#range').textContent = f(base) + ' – ' + f(end) + ' ' + end.getFullYear();
+
+  $('#filters').replaceChildren(
+    h('button', {class: 'chip' + (filter === 'all' ? ' on' : ''), onclick: () => { filter = 'all'; render(); }}, 'All'),
+    ...S.people.map((p, i) => h('button', {class: 'chip' + (filter == p.id ? ' on' : ''), onclick: () => { filter = p.id; render(); }},
+      h('i', {class: 'dot p' + i}), p.name)));
+
+  const unlinked = S.people.filter(p => !p.linked).map(p => p.name);
+  $('#notice').hidden = !unlinked.length;
+  $('#notice').textContent = unlinked.length ? 'Not connected to Telegram yet: ' + unlinked.join(', ') + '. Open ⚙ to get the link.' : '';
+
+  const doneSet = new Set(S.done);
+  const cols = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(base); d.setDate(base.getDate() + i);
+    const ds = iso(d), isToday = ds === S.today;
+    const evs = S.events
+      .filter(e => (filter === 'all' || e.who.includes(+filter)) && (e.date ? e.date === ds : e.days.includes(i)))
+      .sort((a, b) => a.time.localeCompare(b.time));
+    cols.push(h('section', {class: 'day' + (isToday ? ' today' : '')},
+      h('h3', {}, DAYS[i] + ' ' + d.getDate()),
+      evs.length ? evs.map(e => h('button', {class: 'ev' + (e.active ? '' : ' off'), onclick: () => openEvent(e)},
+        h('span', {class: 't'}, e.time),
+        h('span', {class: 'ti'}, ICON[e.category] + ' ' + e.title),
+        h('span', {class: 'ds'}, e.who.map(pid => {
+          const ok = isToday && doneSet.has(e.id + ':' + pid);
+          return h('i', {class: 'dot p' + pidx(pid) + (ok ? ' ok' : (isToday ? ' wait' : ''))});
+        })))) : h('div', {class: 'empty'}, '—')));
+  }
+  $('#week').replaceChildren(...cols);
+}
+
+function openEvent(e) {
+  const isNew = !e;
+  const d = e ? JSON.parse(JSON.stringify(e))
+    : {title: '', time: '08:00', days: [0,1,2,3,4,5,6], date: null, who: [S.people[0].id], category: 'other', note: '', active: true};
+  let mode = d.date ? 'once' : (d.days.length === 7 ? 'daily' : 'days');
+  const dlg = $('#evdlg');
+
+  const title = h('input', {type: 'text', required: true, maxlength: 120, value: d.title, placeholder: 'What should we remember?'});
+  const time = h('input', {type: 'time', required: true, value: d.time});
+  const cat = h('select', {}, Object.keys(ICON).map(k => h('option', {value: k, selected: k === d.category}, ICON[k] + ' ' + k)));
+  const presets = [['pills', 'Pills / vitamins'], ['bible', 'Bible reading plan'], ['meal', 'Meal'], ['rest', 'Rest']]
+    .map(([k, t]) => h('button', {type: 'button', class: 'chip', onclick: () => { cat.value = k; if (!title.value.trim()) title.value = t; }}, ICON[k] + ' ' + t));
+
+  const dayBoxes = DAYS.map((n, i) => h('label', {class: 'chip'}, h('input', {type: 'checkbox', value: i, checked: d.days.includes(i)}), n));
+  const dayRow = h('div', {class: 'chips'}, dayBoxes);
+  const dateIn = h('input', {type: 'date', value: d.date || S.today});
+  const modeSel = h('select', {onchange: () => { mode = modeSel.value; sync(); }},
+    [['daily', 'Every day'], ['days', 'Selected days'], ['once', 'One date only']].map(([v, l]) => h('option', {value: v, selected: v === mode}, l)));
+  const sync = () => { dayRow.hidden = mode !== 'days'; dateIn.hidden = mode !== 'once'; };
+
+  const whoBoxes = S.people.map((p, i) => h('label', {class: 'chip'},
+    h('input', {type: 'checkbox', value: p.id, checked: d.who.includes(p.id)}), h('i', {class: 'dot p' + i}), p.name));
+  const note = h('textarea', {rows: 2, maxlength: 300, placeholder: 'Optional note sent with the reminder'}, d.note);
+  const act = h('input', {type: 'checkbox', checked: d.active});
+
+  const form = h('form', {onsubmit: async ev => {
+    ev.preventDefault();
+    const payload = {
+      title: title.value.trim(), time: time.value, category: cat.value, note: note.value.trim(), active: act.checked,
+      days: mode === 'daily' ? [0,1,2,3,4,5,6] : mode === 'days' ? dayBoxes.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value) : [],
+      date: mode === 'once' ? dateIn.value : null,
+      who: whoBoxes.map(l => l.firstChild).filter(c => c.checked).map(c => +c.value)};
+    try {
+      if (isNew) await api('POST', 'events', payload); else await api('PUT', 'events/' + e.id, payload);
+      dlg.close(); await load();
+    } catch (err) { if (err.message !== 'auth') toast(err.message); }
+  }},
+    h('h2', {}, isNew ? 'New reminder' : 'Edit reminder'),
+    h('div', {class: 'chips'}, presets),
+    h('label', {class: 'f'}, 'What'), title,
+    h('label', {class: 'f'}, 'Time'), time,
+    h('label', {class: 'f'}, 'Type'), cat,
+    h('label', {class: 'f'}, 'Repeat'), modeSel, dayRow, dateIn,
+    h('label', {class: 'f'}, 'Who gets reminded'), h('div', {class: 'chips'}, whoBoxes),
+    h('label', {class: 'f'}, 'Note'), note,
+    isNew ? null : h('label', {class: 'chip', style: 'margin-top:10px'}, act, 'Active'),
+    h('div', {class: 'row'},
+      h('button', {class: 'btn pri', type: 'submit'}, 'Save'),
+      h('button', {class: 'btn', type: 'button', onclick: () => dlg.close()}, 'Cancel'),
+      isNew ? null : h('button', {class: 'btn bad', type: 'button', onclick: async () => {
+        if (!confirm('Delete this reminder?')) return;
+        try { await api('DELETE', 'events/' + e.id); dlg.close(); await load(); } catch (err) { if (err.message !== 'auth') toast(err.message); }
+      }}, 'Delete')));
+  sync();
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+function openSettings() {
+  const dlg = $('#setdlg');
+  dlg.replaceChildren(
+    h('h2', {}, 'People & Telegram'),
+    ...S.people.map((p, i) => {
+      const name = h('input', {type: 'text', value: p.name, maxlength: 30});
+      name.addEventListener('change', async () => {
+        try { await api('PUT', 'people/' + p.id, {name: name.value.trim()}); await load(); }
+        catch (e) { if (e.message !== 'auth') toast(e.message); }
+      });
+      let tele;
+      if (p.linked) {
+        tele = h('div', {class: 'row'}, h('span', {}, '✅ Connected to Telegram'),
+          h('button', {class: 'btn', onclick: async () => {
+            if (!confirm('Disconnect ' + p.name + ' and create a new link?')) return;
+            try { await api('POST', 'people/' + p.id + '/reset', {}); await load(); openSettings(); }
+            catch (e) { if (e.message !== 'auth') toast(e.message); }
+          }}, 'Disconnect'));
+      } else {
+        const link = h('input', {type: 'text', readonly: true, value: p.link});
+        tele = h('div', {},
+          h('div', {class: 'mut'}, 'Send this link to ' + p.name + '. Opening it in Telegram and pressing Start connects the chat. The link works once.'),
+          link,
+          h('div', {class: 'row'},
+            h('button', {class: 'btn', onclick: () => { link.select(); navigator.clipboard && navigator.clipboard.writeText(p.link); toast('Copied'); }}, 'Copy'),
+            h('a', {class: 'btn', href: p.link, target: '_blank', rel: 'noopener'}, 'Open in Telegram')));
+      }
+      return h('div', {class: 'person'}, h('label', {class: 'f'}, h('i', {class: 'dot p' + i}), ' Name'), name, tele);
+    }),
+    h('div', {class: 'person'},
+      h('div', {class: 'mut'}, 'Run this once after the first deploy (and again if you change the bot token). It tells Telegram where to send messages.'),
+      h('div', {class: 'row'}, h('button', {class: 'btn', onclick: async ev => {
+        ev.target.disabled = true;
+        try { const r = await api('POST', 'setup-webhook', {}); toast('Bot activated'); }
+        catch (e) { if (e.message !== 'auth') toast(e.message); }
+        ev.target.disabled = false;
+      }}, 'Activate Telegram bot'))),
+    h('p', {class: 'mut'}, 'Timezone: ' + S.tz),
+    h('div', {class: 'row'},
+      h('button', {class: 'btn pri', onclick: () => dlg.close()}, 'Close'),
+      h('button', {class: 'btn', onclick: async () => { await api('POST', 'logout', {}).catch(() => {}); dlg.close(); showLogin(); }}, 'Log out')));
+  if (!dlg.open) dlg.showModal();
+}
+
+$('#prev').onclick = () => { weekOffset--; render(); };
+$('#next').onclick = () => { weekOffset++; render(); };
+$('#todaybtn').onclick = () => { weekOffset = 0; render(); };
+$('#add').onclick = () => openEvent(null);
+$('#gear').onclick = openSettings;
+$('#loginform').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: $('#pw').value})});
+  if (r.ok) { $('#pw').value = ''; $('#loginerr').textContent = ''; load(); } else $('#loginerr').textContent = 'Wrong password';
+});
+setInterval(() => { if (S && !document.hidden && !document.querySelector('dialog[open]')) load(); }, 30000);
+load();
+</script></body></html>
