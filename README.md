@@ -21,9 +21,8 @@ API, the Telegram bot and a once-a-minute reminder check.
    firebase use YOUR_PROJECT_ID        # or edit .firebaserc
    npm --prefix functions install
    ```
-4. Create the bot with @BotFather on Telegram (`/newbot`), then store the secrets:
+4. Store the app password (the only secret needed to deploy):
    ```
-   firebase functions:secrets:set TELEGRAM_BOT_TOKEN   # paste the bot token
    firebase functions:secrets:set APP_PASSWORD         # a password you both know
    ```
 5. Optional: set your timezone in `functions/.env` (default `Africa/Porto-Novo`).
@@ -32,10 +31,16 @@ API, the Telegram bot and a once-a-minute reminder check.
    firebase deploy
    ```
    If the CLI asks about cleaning up container images, answer yes (keep 1 day).
-7. Open `https://YOUR_PROJECT_ID.web.app`, log in, click the gear:
-   - press **Activate Telegram bot** once;
+7. Open `https://YOUR_PROJECT_ID.web.app` and log in. The calendar works right
+   away. Telegram is optional and can be added any time:
+   - create a bot with @BotFather on Telegram (`/newbot`) and copy its token;
+   - click the gear, paste the token under "Telegram bot" and press
+     **Save and activate** (the token is kept server-side in Firestore, which
+     browsers cannot read, and is never sent back to the page);
    - send each person their Telegram link; opening it and pressing Start
-     connects their chat.
+     connects their chat. Reminders start from then on.
+
+Until a bot is added, no reminders are sent and nothing else is affected.
 
 ## Automatic deploys from GitHub (optional)
 
@@ -52,11 +57,11 @@ push to `main`. One-time setup:
    repository secrets:
    - `FIREBASE_SERVICE_ACCOUNT`: the full contents of the JSON key
    - `FIREBASE_PROJECT_ID`: your Firebase project id
-   - `TELEGRAM_BOT_TOKEN`: the token from @BotFather
    - `APP_PASSWORD`: the password you both use
 4. Push to `main` (or run the workflow from the Actions tab). The workflow
-   stores the two app secrets in Firebase and deploys everything.
-5. Then do step 7 of "Deploy": open the site, press **Activate Telegram bot**.
+   stores the app password in Firebase and deploys everything.
+5. Then do step 7 of "Deploy": open the site and log in. Add the Telegram bot
+   later from the settings, when you are ready.
 
 **Shortcut with the Firebase CLI instead of a service account:** on your
 computer run `firebase login:ci`, sign in, and copy the token it prints. Add it

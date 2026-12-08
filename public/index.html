@@ -131,8 +131,11 @@ function render() {
       h('i', {class: 'dot p' + i}), p.name)));
 
   const unlinked = S.people.filter(p => !p.linked).map(p => p.name);
-  $('#notice').hidden = !unlinked.length;
-  $('#notice').textContent = unlinked.length ? 'Not connected to Telegram yet: ' + unlinked.join(', ') + '. Open ⚙ to get the link.' : '';
+  const noBot = !(S.telegram && S.telegram.configured);
+  $('#notice').hidden = !noBot && !unlinked.length;
+  $('#notice').textContent = noBot
+    ? 'Telegram is not set up yet, so no reminders are sent. The calendar works fine; open ⚙ to add your bot when you are ready.'
+    : (unlinked.length ? 'Not connected to Telegram yet: ' + unlinked.join(', ') + '. Open ⚙ to get the link.' : '');
 
   const doneSet = new Set(S.done);
   const cols = [];
@@ -215,8 +218,32 @@ function openEvent(e) {
 
 function openSettings() {
   const dlg = $('#setdlg');
+  const tgState = S.telegram || {configured: false, username: ''};
+  const run = async (btn, fn, okMsg) => {
+    btn.disabled = true;
+    try { await fn(); await load(); toast(okMsg); openSettings(); }
+    catch (e) { if (e.message !== 'auth') toast(e.message); }
+    btn.disabled = false;
+  };
+  const tokenIn = h('input', {type: 'password', autocomplete: 'off', placeholder: '123456789:AAH… (token from @BotFather)'});
+  const botBox = h('div', {class: 'person'},
+    h('label', {class: 'f'}, '🤖 Telegram bot (optional)'),
+    tgState.configured
+      ? h('div', {},
+          h('div', {}, '✅ Connected: @' + (tgState.username || 'your bot')),
+          h('div', {class: 'mut'}, 'Paste a new token only if you want to switch bots.'),
+          tokenIn,
+          h('div', {class: 'row'},
+            h('button', {class: 'btn', onclick: ev => run(ev.target, () => api('POST', 'telegram', {token: tokenIn.value.trim()}), 'Bot activated')}, 'Save / re-activate'),
+            h('button', {class: 'btn bad', onclick: ev => { if (confirm('Remove the bot? Reminders stop and everyone has to reconnect.')) run(ev.target, () => api('DELETE', 'telegram'), 'Bot removed'); }}, 'Remove bot')))
+      : h('div', {},
+          h('div', {class: 'mut'}, 'The calendar works without it. When you are ready: create a bot with @BotFather on Telegram, paste its token here, and reminders will start.'),
+          tokenIn,
+          h('div', {class: 'row'},
+            h('button', {class: 'btn pri', onclick: ev => run(ev.target, () => api('POST', 'telegram', {token: tokenIn.value.trim()}), 'Bot activated')}, 'Save and activate'))));
   dlg.replaceChildren(
-    h('h2', {}, 'People & Telegram'),
+    h('h2', {}, 'Settings'),
+    botBox,
     ...S.people.map((p, i) => {
       const name = h('input', {type: 'text', value: p.name, maxlength: 30});
       name.addEventListener('change', async () => {
@@ -231,6 +258,8 @@ function openSettings() {
             try { await api('POST', 'people/' + p.id + '/reset', {}); await load(); openSettings(); }
             catch (e) { if (e.message !== 'auth') toast(e.message); }
           }}, 'Disconnect'));
+      } else if (!p.link) {
+        tele = h('div', {class: 'mut'}, 'Add your Telegram bot above to get ' + p.name + "'s connection link.");
       } else {
         const link = h('input', {type: 'text', readonly: true, value: p.link});
         tele = h('div', {},
@@ -242,14 +271,6 @@ function openSettings() {
       }
       return h('div', {class: 'person'}, h('label', {class: 'f'}, h('i', {class: 'dot p' + i}), ' Name'), name, tele);
     }),
-    h('div', {class: 'person'},
-      h('div', {class: 'mut'}, 'Run this once after the first deploy (and again if you change the bot token). It tells Telegram where to send messages.'),
-      h('div', {class: 'row'}, h('button', {class: 'btn', onclick: async ev => {
-        ev.target.disabled = true;
-        try { const r = await api('POST', 'setup-webhook', {}); toast('Bot activated'); }
-        catch (e) { if (e.message !== 'auth') toast(e.message); }
-        ev.target.disabled = false;
-      }}, 'Activate Telegram bot'))),
     h('p', {class: 'mut'}, 'Timezone: ' + S.tz),
     h('div', {class: 'row'},
       h('button', {class: 'btn pri', onclick: () => dlg.close()}, 'Close'),

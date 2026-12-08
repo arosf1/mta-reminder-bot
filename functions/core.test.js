@@ -3,10 +3,21 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('./core');
 
-function makeCtx(startIso = '2026-12-08T07:30:00Z') {
+const TOKEN = '123456789:' + 'A'.repeat(35);
+const NEW_TOKEN = '987654321:' + 'N'.repeat(35); // another bot ("newbot")
+const BAD_TOKEN = '000000000:' + 'B'.repeat(35); // Telegram rejects this one
+
+function makeCtx(startIso = '2026-12-08T07:30:00Z', withBot = true) {
   let state = null;
+  let tgc = withBot ? { token: TOKEN, username: 'testbot' } : {};
   const calls = [];
   const clock = { t: new Date(startIso) };
+  const makeTg = (token) => async (method, params) => {
+    calls.push({ method, params, token });
+    if (token.startsWith('000')) throw new Error(`${method}: Unauthorized`);
+    if (method === 'getMe') return { username: token === NEW_TOKEN ? 'newbot' : 'testbot' };
+    return {};
+  };
   const ctx = {
     store: {
       async transact(fn) {
@@ -16,12 +27,16 @@ function makeCtx(startIso = '2026-12-08T07:30:00Z') {
         return res;
       },
     },
-    tg: async (method, params) => { calls.push({ method, params }); return {}; },
+    telegram: { async get() { return tgc; }, async set(v) { tgc = v; } },
+    makeTg,
+    tg: async (method, params) => {
+      if (!tgc.token) throw new Error('Telegram is not configured');
+      return makeTg(tgc.token)(method, params);
+    },
     now: () => clock.t,
-    cfg: { password: 'pw', tz: 'Africa/Porto-Novo', token: '123:abc' },
-    botUsername: async () => 'testbot',
+    cfg: { password: 'pw', tz: 'Africa/Porto-Novo' },
   };
-  return { ctx, calls, clock, get state() { return state; } };
+  return { ctx, calls, clock, get state() { return state; }, get tgc() { return tgc; } };
 }
 
 const api = (ctx, method, path, body, session = core.sessionToken('pw')) =>
@@ -81,16 +96,53 @@ test('event CRUD and validation', async () => {
   assert.ok(d.body.events.every((e) => e.id !== 7));
 });
 
-test('rename person and webhook setup', async () => {
-  const { ctx, calls } = makeCtx();
+test('rename person', async () => {
+  const { ctx } = makeCtx();
   const r = await api(ctx, 'PUT', '/api/people/2', { name: 'Her' });
   assert.equal(r.body.people[1].name, 'Her');
   assert.equal((await api(ctx, 'PUT', '/api/people/2', { name: '  ' })).status, 400);
-  const w = await api(ctx, 'POST', '/api/setup-webhook', {});
-  assert.equal(w.body.url, 'https://x.web.app/telegram');
-  const call = calls.find((c) => c.method === 'setWebhook');
-  assert.equal(call.params.secret_token, core.webhookSecret('123:abc'));
-  assert.equal((await api(ctx, 'POST', '/api/setup-webhook', {}, 'bad')).status, 401);
+});
+
+test('without a Telegram token: calendar fully works, no links, no sends', async () => {
+  const t = makeCtx('2026-12-08T07:30:00Z', false);
+  const s = await api(t.ctx, 'GET', '/api/state');
+  assert.deepEqual(s.body.telegram, { configured: false, username: '' });
+  assert.ok(s.body.people.every((p) => p.link === null && !p.linked));
+  const c = await api(t.ctx, 'POST', '/api/events', { title: 'Walk', time: '08:30', days: [1], who: [1] });
+  assert.equal(c.status, 200);
+  assert.equal(await core.tick(t.ctx), 0);
+  assert.deepEqual(t.calls, [], 'no Telegram call at all');
+  assert.deepEqual(t.state.sent, {}, 'nothing marked as sent, so reminders will fire once the bot exists');
+});
+
+test('adding the bot token later activates reminders and links', async () => {
+  const t = makeCtx('2026-12-08T07:30:00Z', false);
+  assert.equal((await api(t.ctx, 'POST', '/api/telegram', {})).status, 400); // nothing to activate
+  assert.equal((await api(t.ctx, 'POST', '/api/telegram', { token: 'garbage' })).status, 400);
+  assert.equal((await api(t.ctx, 'POST', '/api/telegram', { token: BAD_TOKEN })).status, 400);
+  assert.deepEqual(t.tgc, {}, 'rejected tokens are not saved');
+  const ok = await api(t.ctx, 'POST', '/api/telegram', { token: TOKEN });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body.telegram, { configured: true, username: 'testbot' });
+  assert.match(ok.body.people[0].link, /^https:\/\/t\.me\/testbot\?start=[0-9a-f]{8}$/);
+  const hook = t.calls.find((c) => c.method === 'setWebhook');
+  assert.equal(hook.params.url, 'https://x.web.app/telegram');
+  assert.equal(hook.params.secret_token, core.webhookSecret(TOKEN));
+  assert.ok(!JSON.stringify(ok.body).includes(TOKEN), 'token never sent back to the browser');
+  assert.equal((await api(t.ctx, 'POST', '/api/telegram', {}, 'bad')).status, 401);
+});
+
+test('re-activate with the stored token; switching bots unlinks chats; removing clears all', async () => {
+  const t = await linked();
+  assert.equal((await api(t.ctx, 'POST', '/api/telegram', {})).status, 200); // re-activate, same bot
+  assert.deepEqual(t.state.people.map((p) => p.chatId), [111, 222], 'same bot keeps links');
+  await api(t.ctx, 'POST', '/api/telegram', { token: NEW_TOKEN });
+  assert.equal(t.tgc.username, 'newbot');
+  assert.deepEqual(t.state.people.map((p) => p.chatId), [null, null], 'different bot: chats unlinked');
+  const rm = await api(t.ctx, 'DELETE', '/api/telegram');
+  assert.equal(rm.status, 200);
+  assert.deepEqual(rm.body.telegram, { configured: false, username: '' });
+  assert.ok(t.calls.some((c) => c.method === 'deleteWebhook'));
 });
 
 test('linking via /start code: single use, strangers ignored', async () => {

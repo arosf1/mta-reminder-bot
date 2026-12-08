@@ -4,11 +4,14 @@
 //
 // ctx = {
 //   store: { transact(fn) }   // fn(state) is SYNC, mutates state, returns a result
-//   tg: async (method, params) => result
+//   telegram: { get(), set(obj) }   // { token, username } or {} when not configured
+//   tg: async (method, params) => result       // uses the stored token, throws if none
+//   makeTg: (token) => async (method, params) => result
 //   now: () => Date
-//   cfg: { password, tz, token }
-//   botUsername: async () => string
+//   cfg: { password, tz }
 // }
+// Telegram is optional: without a stored token the calendar works normally,
+// reminders are simply not sent.
 
 const crypto = require('crypto');
 
@@ -105,14 +108,15 @@ function cleanEvent(p, s) {
 }
 
 async function buildState(ctx) {
-  const username = await ctx.botUsername().catch(() => '');
+  const tgc = await ctx.telegram.get();
   const z = zoned(ctx.now(), ctx.cfg.tz);
   return ctx.store.transact((s) => ({
     today: z.date,
     tz: ctx.cfg.tz,
+    telegram: { configured: !!tgc.token, username: tgc.username || '' },
     people: s.people.map((p) => ({
       id: p.id, name: p.name, linked: !!p.chatId,
-      link: p.chatId ? null : `https://t.me/${username}?start=${p.code}`,
+      link: p.chatId || !tgc.token || !tgc.username ? null : `https://t.me/${tgc.username}?start=${p.code}`,
     })),
     events: s.events,
     done: Object.keys(s.done)
@@ -120,6 +124,11 @@ async function buildState(ctx) {
       .map((k) => k.slice(0, k.lastIndexOf(':'))),
   }));
 }
+
+// Chats linked to one bot don't work with another (or no) bot.
+const unlinkEveryone = (ctx) => ctx.store.transact((s) => {
+  for (const p of s.people) { p.chatId = null; p.code = newCode(); }
+});
 
 // ------------------------------------------------------------------ web API
 // r = { method, path, body, contentType, session, host }
@@ -185,14 +194,40 @@ async function handleApi(ctx, r) {
         return true;
       });
       if (!ok) return { status: 404, body: { error: 'Not found' } };
-    } else if (method === 'POST' && path === '/api/setup-webhook') {
-      const url = `https://${r.host}/telegram`;
-      await ctx.tg('setWebhook', {
-        url,
-        secret_token: webhookSecret(ctx.cfg.token),
-        allowed_updates: ['message', 'callback_query'],
-      });
-      return { status: 200, body: { ok: true, url } };
+    } else if (method === 'POST' && path === '/api/telegram') {
+      // Save (optional new) bot token and register the webhook.
+      const given = String(body.token ?? '').trim();
+      const cur = await ctx.telegram.get();
+      let token = cur.token || '';
+      let username = cur.username || '';
+      if (given) {
+        if (!/^\d{5,}:[A-Za-z0-9_-]{30,}$/.test(given)) throw new Bad('That does not look like a bot token');
+        let me;
+        try {
+          me = await ctx.makeTg(given)('getMe');
+        } catch (e) {
+          throw new Bad('Telegram rejected this token');
+        }
+        token = given;
+        username = me.username || '';
+      }
+      if (!token) throw new Bad('Paste your bot token first');
+      try {
+        await ctx.makeTg(token)('setWebhook', {
+          url: `https://${r.host}/telegram`,
+          secret_token: webhookSecret(token),
+          allowed_updates: ['message', 'callback_query'],
+        });
+      } catch (e) {
+        throw new Bad('Could not activate the bot: ' + e.message);
+      }
+      await ctx.telegram.set({ token, username });
+      if (cur.username && cur.username !== username) await unlinkEveryone(ctx); // different bot
+    } else if (method === 'DELETE' && path === '/api/telegram') {
+      const cur = await ctx.telegram.get();
+      if (cur.token) await ctx.makeTg(cur.token)('deleteWebhook').catch(() => {});
+      await ctx.telegram.set({});
+      await unlinkEveryone(ctx);
     } else {
       return { status: 404, body: { error: 'Not found' } };
     }
@@ -288,6 +323,7 @@ async function handleTelegramUpdate(ctx, u) {
 // ---------------------------------------------------------------- scheduler
 
 async function tick(ctx) {
+  if (!(await ctx.telegram.get()).token) return 0; // Telegram not set up yet: nothing to send
   const now = ctx.now();
   const z = zoned(now, ctx.cfg.tz);
   const out = await ctx.store.transact((s) => {

@@ -9,20 +9,24 @@ const core = require('./core');
 admin.initializeApp();
 setGlobalOptions({ region: 'europe-west1', maxInstances: 5 });
 
-const TELEGRAM_BOT_TOKEN = defineSecret('TELEGRAM_BOT_TOKEN');
+// The only deploy-time secret. The Telegram bot token is optional and is added
+// later from the app's settings (stored in Firestore, server access only).
 const APP_PASSWORD = defineSecret('APP_PASSWORD');
 const BOT_TIMEZONE = defineString('BOT_TIMEZONE', { default: 'Africa/Porto-Novo' });
 
-// All app data lives in one small Firestore document.
-const ref = admin.firestore().doc('app/state');
+const db = admin.firestore();
+const stateRef = db.doc('app/state');
+const telegramRef = db.doc('app/telegram'); // { token, username }
+
+// App data lives in one small Firestore document.
 const store = {
   transact: (fn) =>
-    admin.firestore().runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
+    db.runTransaction(async (tx) => {
+      const snap = await tx.get(stateRef);
       const state = snap.exists ? snap.data() : core.defaultState();
       const before = JSON.stringify(state);
       const result = fn(state); // sync, no network inside a transaction
-      if (!snap.exists || JSON.stringify(state) !== before) tx.set(ref, state);
+      if (!snap.exists || JSON.stringify(state) !== before) tx.set(stateRef, state);
       return result;
     }),
 };
@@ -38,16 +42,36 @@ const makeTg = (token) => async (method, params = {}) => {
   return j.result;
 };
 
-let usernameCache = '';
 function makeCtx() {
-  const token = TELEGRAM_BOT_TOKEN.value();
-  const tg = makeTg(token);
+  let cache = null; // per invocation
+  const telegram = {
+    async get() {
+      if (!cache) {
+        const snap = await telegramRef.get();
+        cache = snap.exists ? snap.data() : {};
+      }
+      return cache;
+    },
+    async set(value) {
+      await telegramRef.set(value);
+      cache = value;
+    },
+  };
   return {
     store,
-    tg,
+    telegram,
+    makeTg,
+    tg: async (method, params) => {
+      const { token } = await telegram.get();
+      if (!token) throw new Error('Telegram is not configured');
+      return makeTg(token)(method, params);
+    },
     now: () => new Date(),
-    cfg: { password: APP_PASSWORD.value(), tz: BOT_TIMEZONE.value(), token },
-    botUsername: async () => usernameCache || (usernameCache = (await tg('getMe')).username),
+    cfg: {
+      tz: BOT_TIMEZONE.value(),
+      // read lazily: only the `api` function has the password bound
+      get password() { return APP_PASSWORD.value(); },
+    },
   };
 }
 
@@ -61,7 +85,7 @@ function parseCookies(header) {
 }
 
 // Firebase Hosting only forwards a cookie named __session to functions.
-exports.api = onRequest({ secrets: [TELEGRAM_BOT_TOKEN, APP_PASSWORD] }, async (req, res) => {
+exports.api = onRequest({ secrets: [APP_PASSWORD] }, async (req, res) => {
   const out = await core.handleApi(makeCtx(), {
     method: req.method,
     path: req.path,
@@ -79,10 +103,12 @@ exports.api = onRequest({ secrets: [TELEGRAM_BOT_TOKEN, APP_PASSWORD] }, async (
   res.status(out.status).json(out.body);
 });
 
-exports.telegram = onRequest({ secrets: [TELEGRAM_BOT_TOKEN, APP_PASSWORD] }, async (req, res) => {
+exports.telegram = onRequest(async (req, res) => {
   const ctx = makeCtx();
+  const { token } = await ctx.telegram.get();
+  if (!token) return res.status(404).send('not configured');
   const given = req.get('x-telegram-bot-api-secret-token') || '';
-  if (!core.safeEq(given, core.webhookSecret(ctx.cfg.token))) return res.status(403).send('forbidden');
+  if (!core.safeEq(given, core.webhookSecret(token))) return res.status(403).send('forbidden');
   try {
     await core.handleTelegramUpdate(ctx, req.body || {});
   } catch (e) {
@@ -91,10 +117,7 @@ exports.telegram = onRequest({ secrets: [TELEGRAM_BOT_TOKEN, APP_PASSWORD] }, as
   res.status(200).send('ok'); // always 200 so Telegram doesn't retry
 });
 
-exports.tick = onSchedule(
-  { schedule: 'every 1 minutes', timeZone: 'Etc/UTC', secrets: [TELEGRAM_BOT_TOKEN, APP_PASSWORD] },
-  async () => {
-    const n = await core.tick(makeCtx());
-    if (n) console.log(`sent ${n} reminder(s)`);
-  },
-);
+exports.tick = onSchedule({ schedule: 'every 1 minutes', timeZone: 'Etc/UTC' }, async () => {
+  const n = await core.tick(makeCtx());
+  if (n) console.log(`sent ${n} reminder(s)`);
+});
