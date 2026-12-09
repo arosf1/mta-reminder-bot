@@ -26,7 +26,24 @@ h1{font-size:17px;margin:0 8px 0 0}
 .day h3{margin:0 0 6px;font-size:13px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .day.today h3{color:var(--fg)}
 .empty{color:var(--mut);padding:6px 0 10px}
-.ev{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:8px 2px;color:inherit;font:inherit;cursor:pointer}
+.evw{display:flex;align-items:center;gap:2px;border-top:1px solid var(--line)}
+.tk{flex:none;width:34px;height:40px;margin-left:-6px;border:0;background:transparent;display:grid;place-items:center;cursor:pointer;padding:0}
+.tk i{width:22px;height:22px;border-radius:50%;border:2px solid #c9c9c3;display:grid;place-items:center;font-style:normal;color:#fff;font-size:12px;line-height:1}
+.tk.ok i{background:#1f6f54;border-color:#1f6f54}.tk.ok i::after{content:'\2713'}
+.tk.due i{border-color:#b4580a}
+.ev{display:flex;gap:8px;align-items:center;flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:8px 2px;color:inherit;font:inherit;cursor:pointer}
+.st{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 4px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.st.due{background:#fff4e4;border-color:#f0d3a6;color:#6e3b00}
+:root[data-theme=dark] .st.due{background:#3a2a14;border-color:#6b4a1f;color:#f0c890}
+.st .tx{flex:1 1 180px}.st b{display:block}
+.hist{display:flex;gap:6px;margin-top:6px}
+.hist button{flex:1;border:0;background:transparent;color:var(--mut);font:inherit;font-size:11px;text-align:center;padding:2px 0;cursor:default}
+.hist button.can{cursor:pointer;color:var(--fg)}
+.hist i{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;margin:0 auto 3px;border:2px solid var(--line);box-sizing:border-box;font-style:normal;font-size:12px;color:#fff;font-weight:700}
+.hist .done i{background:#1f6f54;border-color:#1f6f54}.hist .done i::after{content:'\2713'}
+.hist .missed i{background:var(--line);border-color:var(--line);color:var(--mut)}.hist .missed i::after{content:'\2013'}
+.hist .overdue i{border-color:#b4580a}.hist .upcoming i{border-color:#c9c9c3}
+
 .ev .t{color:var(--mut);font-variant-numeric:tabular-nums;min-width:3.3em}
 .ev .ti{flex:1;min-width:0;overflow-wrap:break-word}
 @media(min-width:861px){
@@ -54,6 +71,7 @@ a.btn{text-decoration:none;display:inline-block}.hrow .btn{white-space:nowrap}.h
 <div id="app">
   <header>
     <h1>📅 Tolani habits tracker</h1>
+    <a class="btn" href="/dashboard.html">📊 Dashboard</a>
     <button class="btn" id="prev" aria-label="Previous week">‹</button>
     <button class="btn" id="todaybtn">Today</button>
     <button class="btn" id="next" aria-label="Next week">›</button>
@@ -111,6 +129,10 @@ async function load() {
   try { S = await api('GET', 'state'); render(); }
   catch (e) { toast(e.message); }
 }
+async function mark(evId, undo, date) {
+  try { S = await api('POST', undo ? 'undo' : 'done', date ? {event: evId, date} : {event: evId}); render(); }
+  catch (e) { toast(e.message); }
+}
 const pidx = id => S.people.findIndex(p => p.id === id);
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -144,13 +166,20 @@ function render() {
       .sort((a, b) => a.time.localeCompare(b.time));
     cols.push(h('section', {class: 'day' + (isToday ? ' today' : '')},
       h('h3', {}, DAYS[i] + ' ' + d.getDate()),
-      evs.length ? evs.map(e => h('button', {class: 'ev' + (e.active ? '' : ' off'), onclick: () => openEvent(e)},
-        h('span', {class: 't'}, e.time),
-        h('span', {class: 'ti'}, icon(e.category) + ' ' + e.title),
-        h('span', {class: 'ds'}, solo ? (isToday && doneSet.has(e.id + ':' + e.who[0]) ? '✅' : '') : e.who.map(pid => {
-          const ok = isToday && doneSet.has(e.id + ':' + pid);
-          return h('i', {class: 'dot p' + pidx(pid) + (ok ? ' ok' : (isToday ? ' wait' : ''))});
-        })))) : h('div', {class: 'empty'}, '—')));
+      evs.length ? evs.map(e => {
+        const key = e.id + ':' + e.who[0], ok = doneSet.has(key);
+        const due = !ok && e.time <= S.now;
+        return h('div', {class: 'evw'},
+          isToday && e.active ? h('button', {class: 'tk' + (ok ? ' ok' : due ? ' due' : ''), 'aria-label': (ok ? 'Undo done: ' : 'Mark done: ') + e.title,
+            onclick: () => mark(e.id, ok)}, h('i')) : null,
+          h('button', {class: 'ev' + (e.active ? '' : ' off'), onclick: () => openEvent(e)},
+            h('span', {class: 't'}, e.time),
+            h('span', {class: 'ti'}, icon(e.category) + ' ' + e.title),
+            h('span', {class: 'ds'}, solo ? '' : e.who.map(pid => {
+              const pk = isToday && doneSet.has(e.id + ':' + pid);
+              return h('i', {class: 'dot p' + pidx(pid) + (pk ? ' ok' : (isToday ? ' wait' : ''))});
+            }))));
+      }) : h('div', {class: 'empty'}, '—')));
   }
   $('#week').replaceChildren(...cols);
 }
@@ -194,6 +223,43 @@ function openEvent(e) {
   const note = h('textarea', {rows: 2, maxlength: 300, placeholder: 'Optional note sent with the reminder'}, d.note);
   const act = h('input', {type: 'checkbox', checked: d.active});
 
+  const statusBox = h('div');
+  const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  async function drawStatus() {
+    if (isNew) return;
+    let days;
+    try { days = (await api('GET', 'history/' + e.id)).days; } catch (err) { return; }
+    const today = days[days.length - 1];
+    const fmt = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' min' : '');
+    const toMin = t => +t.slice(0, 2) * 60 + +t.slice(3);
+    const nowMin = toMin(S.now);
+    const act = async (day, undo) => {
+      try { S = await api('POST', undo ? 'undo' : 'done', {event: e.id, date: day.date}); render(); await drawStatus(); }
+      catch (err) { toast(err.message); }
+    };
+    const kids = [];
+    if (today.status === 'done') {
+      kids.push(h('div', {class: 'st'}, h('div', {class: 'tx'}, h('b', {}, 'Done today'), h('span', {class: 'mut'}, 'ticked at ' + today.at)),
+        h('button', {type: 'button', class: 'btn', onclick: () => act(today, true)}, 'Undo')));
+    } else if (today.status === 'overdue' || today.status === 'upcoming') {
+      const late = today.status === 'overdue';
+      kids.push(h('div', {class: 'st' + (late ? ' due' : '')}, h('div', {class: 'tx'}, h('b', {}, late ? 'Not done yet' : 'Later today'),
+        h('span', {class: late ? '' : 'mut'}, late ? 'Due ' + fmt(nowMin - toMin(e.time)) + ' ago' : 'Due in ' + fmt(toMin(e.time) - nowMin))),
+        h('button', {type: 'button', class: 'btn pri', onclick: () => act(today, false)}, 'Mark as done')));
+    }
+    kids.push(h('div', {class: 'hist'}, days.map((d, i) => {
+      const can = i >= days.length - 3 && (d.status === 'done' || d.status === 'missed' || d.status === 'overdue');
+      return h('button', {type: 'button', class: d.status + (can ? ' can' : ''), disabled: !can,
+        title: d.status === 'done' ? 'Done' + (d.at && d.at !== 'late' ? ' at ' + d.at : ' later') + (can ? '. Tap to undo.' : '')
+          : d.status === 'missed' ? 'Missed' + (can ? '. Tap to mark done.' : '') : '',
+        onclick: () => act(d, d.status === 'done')},
+        h('i'), h('span', {}, i === days.length - 1 ? 'Today' : WD[d.wd]));
+    })));
+    kids.push(h('div', {class: 'mut', style: 'margin:2px 0 6px'}, 'Last 7 days. You can fix today and the 2 days before.'));
+    statusBox.replaceChildren(...kids);
+  }
+  drawStatus();
+
   const form = h('form', {onsubmit: async ev => {
     ev.preventDefault();
     const payload = {
@@ -207,6 +273,7 @@ function openEvent(e) {
     } catch (err) { toast(err.message); }
   }},
     h('h2', {}, isNew ? 'New reminder' : 'Edit reminder'),
+    isNew ? null : statusBox,
     h('label', {class: 'f'}, 'Habit'), habitRow, newRow,
     h('label', {class: 'f'}, 'What'), title,
     h('label', {class: 'f'}, 'Time'), time,

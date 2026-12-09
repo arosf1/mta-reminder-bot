@@ -61,12 +61,13 @@ function defaultState() {
     nextId: seed.length + 1,
     sent: {},
     done: {},
+    statsSince: '',
     pruned: '',
   };
 }
 
 // Brings data saved by older versions up to date (idempotent).
-function migrate(s) {
+function migrate(s, today) {
   const legacy = !Array.isArray(s.habits); // saved by the two-person version
   if (legacy) s.habits = cloneHabits();
   if (!s.habits.some((h) => h.id === 'other')) s.habits.push({ id: 'other', name: 'Other', icon: '📌' });
@@ -78,10 +79,18 @@ function migrate(s) {
     ev.who = ev.who.filter((id) => ids.has(id));
     if (!ev.who.length) ev.who = [s.people[0].id];
   }
+  // Stats start at the first recorded tick (or today). Older reminders count from then.
+  if (!s.statsSince) {
+    const dates = Object.keys(s.done).map((k) => k.slice(k.lastIndexOf(':') + 1)).sort();
+    s.statsSince = dates[0] || today || '';
+  }
+  for (const ev of s.events) {
+    if (!ev.created) { ev.created = s.statsSince; ev.createdTime = '00:00'; }
+  }
 }
 
 // Every state change goes through here so old data is migrated first.
-const tx = (ctx, fn) => ctx.store.transact((s) => { migrate(s); return fn(s); });
+const tx = (ctx, fn) => ctx.store.transact((s) => { migrate(s, zoned(ctx.now(), ctx.cfg.tz).date); return fn(s); });
 const iconOf = (s, id) => (s.habits.find((h) => h.id === id) || { icon: '📌' }).icon;
 
 // Current date/time in the configured timezone.
@@ -137,11 +146,157 @@ function cleanHabit(p) {
   return { name, icon };
 }
 
+// ------------------------------------------------------------------- scoring
+// Points for one reminder: how close to its time it was ticked off.
+//   <= 15 min (or early) 100, <= 60 min 85, <= 3 h 60, later same day 40, not done 0.
+// A tick recorded after the day it was due (back-dated) is stored as 'late' = 40.
+const addDays = (d, n) => {
+  const t = new Date(d + 'T12:00:00Z');
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+const wdayOf = (d) => (new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7;
+const mins = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+const delayOf = (val, due) => (val === 'late' ? null : Math.max(0, mins(val) - mins(due)));
+function pointsFor(val, due) {
+  if (val == null) return 0;
+  const d = delayOf(val, due);
+  if (d === null) return 40;
+  return d <= 15 ? 100 : d <= 60 ? 85 : d <= 180 ? 60 : 40;
+}
+const MAX_BACKDATE = 2; // days the web app lets you mark in the past
+const KEEP_DONE_DAYS = 400;
+
+// Is this reminder due (for this person) on that date?
+function dueOn(s, ev, pid, date, today, nowMin) {
+  if (ev.active === false || !ev.who.includes(pid)) return false;
+  if (ev.date ? ev.date !== date : !ev.days.includes(wdayOf(date))) return false;
+  if (date < s.statsSince || date < (ev.created || s.statsSince) || date > today) return false;
+  if (date === ev.created && ev.createdTime && mins(ev.time) <= mins(ev.createdTime)) return false;
+  if (date === today && mins(ev.time) > nowMin) return false; // not time yet
+  return true;
+}
+
+function dayStats(s, pid, date, today, nowMin) {
+  const items = [];
+  for (const ev of s.events) {
+    if (!dueOn(s, ev, pid, date, today, nowMin)) continue;
+    const val = s.done[`${ev.id}:${pid}:${date}`];
+    items.push({ ev, val, pts: pointsFor(val, ev.time) });
+  }
+  const done = items.filter((i) => i.val != null).length;
+  const pts = items.reduce((a, i) => a + i.pts, 0);
+  return { items, due: items.length, done, pts };
+}
+
+function computeStats(s, z, range) {
+  const pid = s.people[0].id;
+  const nowMin = z.hour * 60 + z.minute;
+  const today = z.date;
+  const sumRange = (from, to) => {
+    const t = { due: 0, done: 0, pts: 0, onTime: 0, habits: {} };
+    const daily = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const ds = dayStats(s, pid, d, today, nowMin);
+      daily.push({ date: d, due: ds.due, done: ds.done, score: ds.due ? Math.round(ds.pts / ds.due) : null });
+      t.due += ds.due; t.done += ds.done; t.pts += ds.pts;
+      for (const it of ds.items) {
+        const h = (t.habits[it.ev.category] ||= { due: 0, done: 0, pts: 0, delay: 0, timed: 0 });
+        h.due++; h.pts += it.pts;
+        if (it.val != null) {
+          h.done++;
+          const dl = delayOf(it.val, it.ev.time);
+          if (dl !== null) { h.delay += dl; h.timed++; if (dl <= 15) t.onTime++; }
+        }
+      }
+    }
+    return { t, daily };
+  };
+  const cur = sumRange(addDays(today, -range), addDays(today, -1));
+  const prev = sumRange(addDays(today, -2 * range), addDays(today, -range - 1));
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
+  const score = (t) => (t.due ? Math.round(t.pts / t.due) : null);
+
+  // Streak of perfect days (everything due was done), counting back from today/yesterday.
+  const perfect = (d) => { const x = dayStats(s, pid, d, today, nowMin); return x.due ? x.done === x.due : null; };
+  let streak = 0;
+  let best = 0;
+  let run = 0;
+  const first = addDays(today, -KEEP_DONE_DAYS);
+  for (let d = s.statsSince > first ? s.statsSince : first; d <= today; d = addDays(d, 1)) {
+    const p = perfect(d);
+    if (p === true) { run++; best = Math.max(best, run); } else if (p === false && d !== today) run = 0;
+    else if (p === false) { /* today still in progress: do not break */ }
+  }
+  streak = run;
+  // If today is not finished, the run so far (through yesterday) is the streak: already what `run` holds.
+
+  const habits = Object.entries(cur.t.habits).map(([id, h]) => {
+    const hb = s.habits.find((x) => x.id === id) || { name: 'Other', icon: '📌' };
+    return { id, name: hb.name, icon: hb.icon, due: h.due, done: h.done,
+      completion: pct(h.done, h.due), score: Math.round(h.pts / h.due),
+      avgDelay: h.timed ? Math.round(h.delay / h.timed) : null };
+  }).sort((a, b) => b.score - a.score);
+
+  const todayList = s.events
+    .filter((ev) => ev.active !== false && ev.who.includes(pid) &&
+      (ev.date ? ev.date === today : ev.days.includes(z.weekday)) &&
+      !(today === ev.created && ev.createdTime && mins(ev.time) <= mins(ev.createdTime)) &&
+      today >= (ev.created || ''))
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map((ev) => {
+      const val = s.done[`${ev.id}:${pid}:${today}`];
+      const t = mins(ev.time);
+      return {
+        id: ev.id, title: ev.title, time: ev.time, icon: iconOf(s, ev.category),
+        status: val != null ? 'done' : t <= nowMin ? 'overdue' : 'upcoming',
+        doneAt: val != null ? val : null,
+        minutes: val != null ? null : Math.abs(nowMin - t),
+        points: val != null ? pointsFor(val, ev.time) : null,
+      };
+    });
+
+  return {
+    today, range, from: addDays(today, -range), to: addDays(today, -1),
+    prevFrom: addDays(today, -2 * range), prevTo: addDays(today, -range - 1),
+    score: score(cur.t), prevScore: score(prev.t),
+    due: cur.t.due, done: cur.t.done, missed: cur.t.due - cur.t.done,
+    completion: pct(cur.t.done, cur.t.due), prevCompletion: pct(prev.t.done, prev.t.due),
+    onTime: cur.t.onTime, onTimeRate: pct(cur.t.onTime, cur.t.done),
+    streak, bestStreak: best,
+    daily: prev.daily.concat(cur.daily), habits, todayList,
+    since: s.statsSince,
+  };
+}
+
+// Last 7 days (including today) for one reminder.
+function historyFor(s, z, evId) {
+  const pid = s.people[0].id;
+  const ev = s.events.find((e) => e.id === evId);
+  if (!ev) return null;
+  const nowMin = z.hour * 60 + z.minute;
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = addDays(z.date, -i);
+    const runs = ev.date ? ev.date === d : ev.days.includes(wdayOf(d));
+    const val = s.done[`${ev.id}:${pid}:${d}`];
+    const due = dueOn(s, ev, pid, d, z.date, 1440);
+    let status = 'none';
+    if (runs && ev.active !== false && due) {
+      status = val != null ? 'done' : (d === z.date && mins(ev.time) > nowMin) ? 'upcoming' : d === z.date ? 'overdue' : 'missed';
+    } else if (val != null) status = 'done';
+    days.push({ date: d, wd: wdayOf(d), status, at: val != null ? val : null });
+  }
+  return days;
+}
+
+
 async function buildState(ctx) {
   const tgc = await ctx.telegram.get();
   const z = zoned(ctx.now(), ctx.cfg.tz);
   return tx(ctx, (s) => ({
     today: z.date,
+    now: z.hhmm,
     tz: ctx.cfg.tz,
     telegram: { configured: !!tgc.token, username: tgc.username || '' },
     habits: s.habits,
@@ -153,6 +308,9 @@ async function buildState(ctx) {
     done: Object.keys(s.done)
       .filter((k) => k.endsWith(':' + z.date))
       .map((k) => k.slice(0, k.lastIndexOf(':'))),
+    doneAt: Object.fromEntries(Object.keys(s.done)
+      .filter((k) => k.endsWith(':' + z.date))
+      .map((k) => [k.slice(0, k.lastIndexOf(':')), s.done[k]])),
   }));
 }
 
@@ -182,6 +340,9 @@ async function handleApi(ctx, r) {
       await tx(ctx, (s) => {
         const ev = cleanEvent(body, s);
         ev.id = s.nextId++;
+        const z0 = zoned(ctx.now(), ctx.cfg.tz);
+        ev.created = z0.date;
+        ev.createdTime = `${String(z0.hour).padStart(2, '0')}:${String(z0.minute).padStart(2, '0')}`;
         s.events.push(ev);
       });
     } else if ((m = path.match(/^\/api\/events\/(\d+)$/)) && (method === 'PUT' || method === 'DELETE')) {
@@ -194,6 +355,34 @@ async function handleApi(ctx, r) {
         return true;
       });
       if (!found) return { status: 404, body: { error: 'Not found' } };
+    } else if (method === 'GET' && path === '/api/stats') {
+      const range = [7, 30, 90].includes(Number((r.query || {}).range)) ? Number(r.query.range) : 7;
+      const z = zoned(ctx.now(), ctx.cfg.tz);
+      const stats = await tx(ctx, (s) => computeStats(s, z, range));
+      return { status: 200, body: stats };
+    } else if (method === 'GET' && (m = path.match(/^\/api\/history\/(\d+)$/))) {
+      const z = zoned(ctx.now(), ctx.cfg.tz);
+      const days = await tx(ctx, (s) => historyFor(s, z, Number(m[1])));
+      if (!days) return { status: 404, body: { error: 'Not found' } };
+      return { status: 200, body: { days } };
+    } else if (method === 'POST' && (path === '/api/done' || path === '/api/undo')) {
+      const evId = Number(body.event);
+      const z = zoned(ctx.now(), ctx.cfg.tz);
+      const date = body.date ? String(body.date) : z.date;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > z.date || date < addDays(z.date, -MAX_BACKDATE)) {
+        throw new Bad('You can only change today and the last ' + MAX_BACKDATE + ' days');
+      }
+      const ok = await tx(ctx, (s) => {
+        const ev = s.events.find((e) => e.id === evId);
+        if (!ev) return false;
+        const runs = ev.date ? ev.date === date : ev.days.includes(wdayOf(date));
+        if (!runs) throw new Bad('That reminder does not run that day');
+        const key = `${evId}:${s.people[0].id}:${date}`;
+        if (path === '/api/undo') delete s.done[key];
+        else if (s.done[key] == null) s.done[key] = date === z.date ? z.hhmm : 'late';
+        return true;
+      });
+      if (!ok) return { status: 404, body: { error: 'Not found' } };
     } else if (method === 'POST' && path === '/api/habits') {
       const created = await tx(ctx, (s) => {
         if (s.habits.length >= 40) throw new Bad('That is a lot of habits already');
@@ -277,6 +466,7 @@ async function handleApi(ctx, r) {
       await ctx.makeTg(token)('setMyCommands', { commands: [
         { command: 'today', description: 'Your day' },
         { command: 'list', description: 'All reminders' },
+        { command: 'stats', description: 'Your score, last 7 days' },
         { command: 'add', description: 'Add: /add 18:30 Drink water' },
         { command: 'del', description: 'Remove: /del NUMBER' },
         { command: 'help', description: 'How to use' },
@@ -333,7 +523,7 @@ async function handleCallback(ctx, cb) {
   const res = await tx(ctx, (s) => {
     const me = s.people.find((p) => p.chatId === chat);
     if (!me) return null;
-    s.done[`${parts[1]}:${me.id}:${parts[2]}`] = z.hhmm;
+    s.done[`${parts[1]}:${me.id}:${parts[2]}`] = parts[2] === z.date ? z.hhmm : 'late';
     const ev = s.events.find((e) => e.id === Number(parts[1]));
     const notify = ev
       ? ev.who.map((id) => s.people.find((p) => p.id === id))
@@ -365,6 +555,7 @@ function helpText(s) {
     'Commands',
     '/today – your day (✅ done, ⬜ still to do)',
     '/list – all your reminders, each with a number',
+    '/stats – your score for the last 7 days',
     '/add – new reminder (examples below)',
     '/del 7 – remove reminder number 7',
     '/help – this message',
@@ -450,6 +641,18 @@ function listText(s, me) {
   return rows.length ? 'Your reminders:\n' + rows.join('\n') + '\n\n/del NUMBER removes one.' : 'No reminders yet. Try /add 18:30 Drink water';
 }
 
+function statsText(st) {
+  if (!st.due) return 'No stats yet. They start once some reminders have come due. Look at the Dashboard in the web app too.';
+  const delta = st.prevScore == null ? '' : ` (${st.score - st.prevScore >= 0 ? '+' : ''}${st.score - st.prevScore} vs the week before)`;
+  return [
+    `Last 7 days (${st.from} to ${st.to})`,
+    `Score ${st.score}/100${delta}`,
+    `Done ${st.done} of ${st.due} (${st.completion}%), ${st.missed} missed`,
+    `On time (within 15 min): ${st.onTimeRate === null ? '-' : st.onTimeRate + '%'} of what you did`,
+    `Perfect-day streak: ${st.streak} (best ${st.bestStreak})`,
+  ].join('\n');
+}
+
 async function handleTelegramUpdate(ctx, u) {
   if (u.callback_query) return handleCallback(ctx, u.callback_query);
   const msg = u.message;
@@ -473,10 +676,13 @@ async function handleTelegramUpdate(ctx, u) {
     if (!me) return 'Open the link from the calendar settings to connect this chat.';
     if (cmd === '/today') return todayText(s, me, z);
     if (cmd === '/list') return listText(s, me);
+    if (cmd === '/stats') return statsText(computeStats(s, z, 7));
     if (cmd === '/add') {
       const r = parseAdd(arg, s, me, z);
       if (r.err) return r.err;
       r.ev.id = s.nextId++;
+      r.ev.created = z.date;
+      r.ev.createdTime = z.hhmm;
       s.events.push(r.ev);
       return `Added ✅ #${r.ev.id}: ${r.ev.time} ${iconOf(s, r.ev.category)} ${r.ev.title} (${whenText(r.ev)})`;
     }
@@ -504,7 +710,8 @@ async function tick(ctx) {
       cut.setUTCDate(cut.getUTCDate() - 60);
       const cutoff = cut.toISOString().slice(0, 10);
       for (const k of Object.keys(s.sent)) if (s.sent[k] < cutoff) delete s.sent[k];
-      for (const k of Object.keys(s.done)) if (k.slice(k.lastIndexOf(':') + 1) < cutoff) delete s.done[k];
+      const doneCut = addDays(z.date, -KEEP_DONE_DAYS);
+      for (const k of Object.keys(s.done)) if (k.slice(k.lastIndexOf(':') + 1) < doneCut) delete s.done[k];
       s.pruned = z.date;
     }
     const list = [];
@@ -533,6 +740,6 @@ async function tick(ctx) {
 }
 
 module.exports = {
-  DEFAULT_HABITS, defaultState, migrate, zoned, handleApi, handleTelegramUpdate, tick,
+  DEFAULT_HABITS, defaultState, migrate, computeStats, pointsFor, zoned, handleApi, handleTelegramUpdate, tick,
   safeEq, webhookSecret,
 };

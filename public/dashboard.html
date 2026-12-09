@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard · Tolani habits tracker</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')==='dark'?'dark':'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--fg:#1c1c1a;--mut:#6b6b66;--line:#e4e4df;--acc:#1c1c1a;--accfg:#fff;
+--good:#1f6f54;--goodbg:#e3f1ec;--goodfg:#17594a;--prev:#b9cdc4;--track:#e8ece9;--warn:#b4580a;--warnfg:#8a4b00;--bad:#c42b2b}
+:root[data-theme=dark]{--bg:#141413;--card:#1f1f1d;--fg:#f0f0ec;--mut:#9a9a93;--line:#33332f;--acc:#f0f0ec;--accfg:#141413;
+--good:#3aa57f;--goodbg:#1f3a30;--goodfg:#7fd6b4;--prev:#47594f;--track:#2b2b28;--warn:#e08a3c;--warnfg:#f0b070;--bad:#f07070;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+[hidden]{display:none!important}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header strong.t{font-size:17px;margin-right:6px}
+.sp{flex:1}
+.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:9px;padding:6px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+.btn.pri{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:16px}
+h1{margin:0;font-size:26px;letter-spacing:-.01em}
+h2{margin:0;font-size:17px}
+.mut{color:var(--mut)}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:3px;gap:2px}
+.seg button{min-height:38px;padding:0 16px;border:0;border-radius:8px;background:transparent;color:var(--fg);font:inherit;font-size:14px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--accfg);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.score{flex:1 1 380px;flex-direction:row;align-items:center;gap:24px;padding:24px}
+.ring{position:relative;width:148px;height:148px;flex:none}
+.ring .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring .n{font-size:44px;font-weight:700;line-height:1;letter-spacing:-.02em}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.pill{align-self:flex-start;border-radius:99px;padding:3px 10px;font-size:13px;font-weight:600;background:var(--goodbg);color:var(--goodfg)}
+.pill.neg{background:#f6e3e3;color:#7a2222}
+:root[data-theme=dark] .pill.neg{background:#3d2222;color:#f0a0a0}
+.kpis{flex:1.5 1 520px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:560px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;flex-basis:100%}.score{flex-direction:row;padding:18px;gap:16px}.ring{width:116px;height:116px}.ring svg{width:116px;height:116px}.ring .n{font-size:34px}}
+.kpi{padding:18px 20px;gap:2px}
+.kpi .l{font-size:13px;color:var(--mut)}
+.kpi .v{font-size:32px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
+.kpi .s{font-size:13px;color:var(--mut)}
+.kpi .s.up{color:var(--goodfg);font-weight:500}
+.chart{flex:2 1 560px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:13px;color:var(--mut)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.plot{position:relative;height:190px}
+.plot .tg{position:absolute;left:0;right:0;border-top:2px dashed var(--mut);opacity:.7}
+.bars{position:absolute;inset:0;display:flex;align-items:flex-end}
+.bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}
+.bar b{font-size:11px;font-weight:600;color:var(--fg)}
+.bar div{width:100%;border-radius:5px 5px 0 0;background:var(--good)}
+.bar.prev div{background:var(--prev)}
+.bar.prev b{font-weight:400;color:var(--mut)}
+.bar.none div{background:transparent}
+.axis{display:flex;border-top:1px solid var(--line);padding-top:6px;font-size:11px;color:var(--mut);text-align:center}
+.axis span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:clip}
+.axis .ls{display:none}
+@media(max-width:640px){.axis .lf{display:none}.axis .ls{display:inline}.plot{height:170px}}
+.card{min-width:0}
+.today{flex:1 1 360px}
+.bar0{height:6px;border-radius:99px;background:var(--track)}
+.bar0 i{display:block;height:6px;border-radius:99px;background:var(--good)}
+ul.list{list-style:none;margin:0;padding:0}
+ul.list li{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.circ{width:28px;height:28px;border-radius:50%;flex:none;border:2px solid #c9c9c3;display:grid;place-items:center;color:#fff;font-size:13px;box-sizing:border-box}
+.circ.ok{background:var(--good);border-color:var(--good)}.circ.ok::after{content:'\2713'}
+.circ.due{border-color:var(--warn)}
+.li-t{flex:1;min-width:0}.li-t b{display:block;font-weight:500}.li-t span{display:block;font-size:13px;color:var(--mut)}
+.li-t span.warn{color:var(--warnfg);font-weight:500}
+.link{border:0;background:transparent;color:var(--mut);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;min-height:36px;padding:0 8px}
+.hb{flex:2 1 560px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--mut);font-size:12px;letter-spacing:.04em;text-transform:uppercase;padding:8px;font-weight:600}
+td{padding:11px 8px;border-top:1px solid var(--line)}
+th:first-child,td:first-child{padding-left:0}th:last-child,td:last-child{padding-right:0;text-align:right}
+td .mini{display:flex;align-items:center;gap:8px}
+td .mini span.tr{width:90px;height:8px;border-radius:99px;background:var(--track);display:block}
+td .mini span.tr i{display:block;height:8px;border-radius:99px;background:var(--good)}
+.wrap{overflow-x:auto}
+.how{flex:1 1 360px}
+.how ul{list-style:none;margin:0;padding:0;font-size:14px}
+.how li{display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
+#empty{padding:12px 16px;border:1px dashed var(--line);border-radius:12px;color:var(--mut)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--acc);color:var(--accfg);padding:8px 14px;border-radius:9px;z-index:9}
+</style></head><body>
+<header>
+  <strong class="t">📅 Tolani habits tracker</strong>
+  <a class="btn" href="/">Calendar</a>
+  <a class="btn pri" href="/dashboard.html" aria-current="page">📊 Dashboard</a>
+  <span class="sp"></span>
+  <button class="btn" id="theme" aria-label="Toggle light/dark">🌙</button>
+  <a class="btn" href="/help.html#dashboard" aria-label="Help" title="How to use">?</a>
+</header>
+<main>
+  <div class="top">
+    <div style="flex:1 1 300px">
+      <h1>Dashboard</h1>
+      <div class="mut" id="period"></div>
+    </div>
+    <div class="seg" role="group" aria-label="Period" id="seg"></div>
+  </div>
+  <div id="empty" hidden></div>
+  <section class="row" id="top"></section>
+  <section class="row" id="mid"></section>
+  <section class="row" id="low"></section>
+</main>
+<div id="toast" hidden></div>
+<script>
+const $ = s => document.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid);
+  return el;
+};
+const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+let R = 7, D = null;
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 3000);
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch (e) {}
+  $('#theme').textContent = t === 'dark' ? '☀️' : '🌙';
+}
+async function api(method, path, body) {
+  const r = await fetch('/api/' + path, {method, headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+async function load() {
+  try { D = await api('GET', 'stats?range=' + R); render(); } catch (e) { toast(e.message); }
+}
+async function mark(id, undo) {
+  try { await api('POST', undo ? 'undo' : 'done', {event: id}); await load(); } catch (e) { toast(e.message); }
+}
+
+const dshort = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+const dur = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' min' : '');
+const dash = v => v == null ? '–' : v;
+const sign = n => (n > 0 ? '+' : '') + n;
+
+function kpi(label, value, sub, up) {
+  return h('div', {class: 'card kpi'}, h('span', {class: 'l'}, label), h('span', {class: 'v'}, value), h('span', {class: 's' + (up ? ' up' : '')}, sub));
+}
+
+function render() {
+  const d = D;
+  document.querySelectorAll('#seg').forEach(el => el.replaceChildren(...[7, 30, 90].map(n =>
+    h('button', {'aria-pressed': String(n === R), onclick: () => { R = n; load(); }}, n + ' days'))));
+  $('#period').textContent = dshort(d.from) + ' to ' + dshort(d.to) + ', compared with ' + dshort(d.prevFrom) + ' to ' + dshort(d.prevTo);
+  const e = $('#empty');
+  e.hidden = d.due > 0;
+  e.textContent = 'No finished days to score yet. Stats start on ' + dshort(d.since) + ' and count each reminder once its time has passed. Tick off today\'s tasks below and come back tomorrow.';
+
+  // score ring
+  const C = 2 * Math.PI * 62, pct = d.score == null ? 0 : d.score / 100;
+  const ring = svg('svg', {width: 148, height: 148, viewBox: '0 0 148 148', role: 'img', 'aria-label': 'Performance score ' + dash(d.score) + ' out of 100'});
+  ring.append(svg('circle', {cx: 74, cy: 74, r: 62, fill: 'none', stroke: 'var(--track)', 'stroke-width': 14}));
+  ring.append(svg('circle', {cx: 74, cy: 74, r: 62, fill: 'none', stroke: 'var(--good)', 'stroke-width': 14, 'stroke-linecap': 'round',
+    'stroke-dasharray': (C * pct) + ' ' + C, transform: 'rotate(-90 74 74)'}));
+  const diff = d.score != null && d.prevScore != null ? d.score - d.prevScore : null;
+  const verdict = d.score == null ? 'Not enough data yet.' : d.score >= 80 ? 'On target. Keep it up.'
+    : d.score >= 60 ? 'Good. The target is 80: tick tasks off closer to their time.' : 'Needs work. Tick tasks off closer to their time.';
+  $('#top').replaceChildren(
+    h('div', {class: 'card score'},
+      h('div', {class: 'ring'}, ring, h('div', {class: 'c'}, h('span', {class: 'n'}, dash(d.score)), h('span', {class: 'mut', style: 'font-size:13px'}, 'out of 100'))),
+      h('div', {style: 'display:flex;flex-direction:column;gap:8px;min-width:0'},
+        h('span', {class: 'eyebrow'}, 'Performance score'),
+        diff == null ? null : h('span', {class: 'pill' + (diff < 0 ? ' neg' : '')}, sign(diff) + ' vs previous ' + R + ' days'),
+        h('p', {style: 'margin:0'}, verdict),
+        h('a', {href: '#how', style: 'color:var(--goodfg);font-size:14px;font-weight:500'}, 'How is it calculated?'))),
+    h('div', {class: 'kpis'},
+      kpi('Tasks done', dash(d.due ? d.done : null), d.due ? 'of ' + d.due + ' due, ' + d.missed + ' missed' : 'nothing due yet'),
+      kpi('Completion rate', d.completion == null ? '–' : d.completion + '%',
+        d.completion != null && d.prevCompletion != null ? sign(d.completion - d.prevCompletion) + ' points vs previous' : 'no earlier period to compare',
+        d.completion != null && d.prevCompletion != null && d.completion >= d.prevCompletion),
+      kpi('Done on time', d.onTimeRate == null ? '–' : d.onTimeRate + '%', d.done ? d.onTime + ' of ' + d.done + ' within 15 min' : 'nothing done yet'),
+      kpi('Perfect-day streak', d.streak + (d.streak === 1 ? ' day' : ' days'), 'every reminder done. Best: ' + d.bestStreak)));
+
+  // chart
+  const bars = d.daily, k = bars.length;
+  const showVals = R === 7, scale = 1.6;
+  const half = k / 2;
+  const plot = h('div', {class: 'plot'}, h('div', {class: 'tg', style: 'bottom:' + (80 * scale) + 'px'}),
+    h('div', {class: 'bars', style: 'gap:' + (k > 60 ? 1 : k > 20 ? 3 : 8) + 'px'}, bars.map((b, i) => {
+      const gap = i === half ? 'margin-left:' + (k > 20 ? 6 : 10) + 'px' : '';
+      return h('div', {class: 'bar' + (i < half ? ' prev' : '') + (b.score == null ? ' none' : ''), style: gap,
+        title: dshort(b.date) + ': ' + (b.score == null ? 'nothing due' : b.score + ' (' + b.done + ' of ' + b.due + ' done)')},
+        showVals && b.score != null ? h('b', {}, b.score) : null,
+        h('div', {style: 'height:' + Math.max(b.score == null ? 0 : 2, (b.score || 0) * scale) + 'px'}));
+    })));
+  const step = k > 60 ? 15 : k > 20 ? 5 : 1;
+  const axis = h('div', {class: 'axis', style: 'gap:' + (k > 60 ? 1 : k > 20 ? 3 : 8) + 'px'}, bars.map((b, i) => {
+    const dt = new Date(b.date + 'T12:00:00');
+    const lbl = k <= 14 ? [h('span', {class: 'lf'}, dt.toLocaleDateString('en-GB', {weekday: 'short'}) + '\u00a0' + dt.getDate()), h('span', {class: 'ls'}, String(dt.getDate()))]
+      : (i % step === 0 ? dshort(b.date) : '');
+    return h('span', {style: (i === half ? 'margin-left:' + (k > 20 ? 6 : 10) + 'px;' : '') + (k > 14 ? 'overflow:visible' : '')}, lbl);
+  }));
+  const todayDone = d.todayList.filter(x => x.status === 'done').length;
+  const pctToday = d.todayList.length ? Math.round(100 * todayDone / d.todayList.length) : 0;
+  $('#mid').replaceChildren(
+    h('div', {class: 'card chart'},
+      h('div', {class: 'legend'}, h('h2', {style: 'flex:1 1 auto;color:var(--fg)'}, 'Daily score'),
+        h('span', {}, h('i', {style: 'background:var(--prev)'}), 'Previous ' + R + ' days'),
+        h('span', {}, h('i', {style: 'background:var(--good)'}), 'These ' + R + ' days'),
+        h('span', {}, h('i', {style: 'width:16px;height:0;border-top:2px dashed var(--mut);border-radius:0;vertical-align:3px'}), 'Target 80')),
+      plot, axis),
+    h('div', {class: 'card today'},
+      h('div', {style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap'},
+        h('h2', {style: 'flex:1 1 auto'}, 'Today, ' + new Date(d.today + 'T12:00:00').toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})),
+        h('span', {class: 'mut', style: 'font-size:13px'}, todayDone + ' of ' + d.todayList.length + ' done')),
+      h('div', {class: 'bar0'}, h('i', {style: 'width:' + pctToday + '%'})),
+      d.todayList.length ? h('ul', {class: 'list'}, d.todayList.map(x => {
+        const done = x.status === 'done';
+        const sub = done ? x.time + ', done at ' + x.doneAt + ' · ' + x.points + ' points'
+          : x.status === 'overdue' ? x.time + (x.minutes < 1 ? ', due now' : ', due ' + dur(x.minutes) + ' ago') : x.time + ', in ' + dur(x.minutes);
+        return h('li', {},
+          h('span', {class: 'circ' + (done ? ' ok' : x.status === 'overdue' ? ' due' : '')}),
+          h('span', {class: 'li-t'}, h('b', {}, x.icon + ' ' + x.title), h('span', {class: x.status === 'overdue' ? 'warn' : ''}, sub)),
+          done ? h('button', {class: 'link', onclick: () => mark(x.id, true)}, 'Undo')
+            : h('button', {class: 'btn' + (x.status === 'overdue' ? ' pri' : ''), style: 'font-size:13px;min-height:36px', onclick: () => mark(x.id, false)}, 'Mark done'));
+      })) : h('div', {class: 'mut'}, 'Nothing planned for today.')));
+
+  // by habit + rules
+  $('#low').replaceChildren(
+    h('div', {class: 'card hb'}, h('h2', {}, 'By habit'),
+      d.habits.length ? h('div', {class: 'wrap'}, h('table', {style: 'min-width:480px'},
+        h('thead', {}, h('tr', {}, ['Habit', 'Done', 'Completion', 'Avg. delay', 'Score'].map(t => h('th', {}, t)))),
+        h('tbody', {}, d.habits.map(x => h('tr', {},
+          h('td', {style: 'font-weight:500'}, x.icon + ' ' + x.name),
+          h('td', {}, x.done + ' / ' + x.due),
+          h('td', {}, h('span', {class: 'mini'}, h('span', {class: 'tr'}, h('i', {style: 'width:' + x.completion + '%'})), x.completion + '%')),
+          h('td', {}, x.avgDelay == null ? '–' : dur(x.avgDelay)),
+          h('td', {style: 'font-weight:700'}, x.score)))))) : h('div', {class: 'mut'}, 'Nothing to show yet.'),
+      d.habits.length > 1 ? h('p', {class: 'mut', style: 'margin:0;font-size:13px'},
+        'Needs attention: ' + d.habits[d.habits.length - 1].name + ', the lowest score at ' + d.habits[d.habits.length - 1].score + '.') : null),
+    h('div', {class: 'card how', id: 'how'}, h('h2', {}, 'How the score works'),
+      h('p', {class: 'mut', style: 'margin:0;font-size:14px'}, 'Each reminder earns points by how close to its time you tick it off. The score is the average over every reminder due.'),
+      h('ul', {}, [['Within 15 min (or early)', 100], ['15 to 60 min', 85], ['1 to 3 hours', 60], ['Later the same day', 40], ['Not done that day', 0]]
+        .map(([a, b]) => h('li', {}, h('span', {}, a), h('strong', {}, b)))),
+      h('p', {class: 'mut', style: 'margin:0;font-size:13px'}, 'A reminder counts once its time has passed. Switched-off ones are left out. Ticking a past day counts as 40. Today is not in the score until it is over.')));
+}
+
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+setTheme(document.documentElement.dataset.theme);
+load();
+setInterval(() => { if (!document.hidden) load(); }, 30000);
+</script>
+</body></html>

@@ -41,12 +41,14 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 <figure><img src="help/app-week.png" alt="The week view with numbered markers">
 <figcaption>The week view. Today is outlined.</figcaption></figure>
 <ol>
-<li><span class="badge">1</span> <strong>‹ ›</strong> go to the previous or next week.</li>
-<li><span class="badge">2</span> <strong>Today</strong> jumps back to the current week.</li>
-<li><span class="badge">3</span> <strong>🌙 / ☀️</strong> switches between dark and light. The choice is remembered on that device.</li>
-<li><span class="badge">4</span> <strong>+ New</strong> creates a reminder.</li>
-<li><span class="badge">5</span> <strong>⚙</strong> opens the settings (habits). The <strong>?</strong> button next to it opens this page.</li>
-<li><span class="badge">6</span> <strong>Tap any reminder</strong> to edit it, switch it off or delete it. On today's reminders a ✅ appears once you tapped Done in Telegram.</li>
+<li><span class="badge">1</span> <strong>📊 Dashboard</strong> opens your score and metrics (see section 2).</li>
+<li><span class="badge">2</span> <strong>‹ ›</strong> go to the previous or next week.</li>
+<li><span class="badge">3</span> <strong>Today</strong> jumps back to the current week.</li>
+<li><span class="badge">4</span> <strong>🌙 / ☀️</strong> switches between dark and light. The choice is remembered on that device.</li>
+<li><span class="badge">5</span> <strong>+ New</strong> creates a reminder.</li>
+<li><span class="badge">6</span> <strong>⚙</strong> opens the settings (habits). The <strong>?</strong> button next to it opens this page.</li>
+<li><span class="badge">7</span> <strong>The circle</strong> beside each of today's reminders marks it done (tap again to undo). Green with a tick means done, orange means it is due or overdue, grey means later today.</li>
+<li><span class="badge">8</span> <strong>Tap the reminder itself</strong> to edit it, switch it off, delete it, or see its last 7 days.</li>
 </ol>
 
 <h3>Create a reminder</h3>
@@ -71,7 +73,45 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 
 <figure style="max-width:260px"><img src="help/app-mobile-dark.png" alt="Phone view in dark mode"><figcaption>On a phone the days stack in one column. Shown here in dark mode.</figcaption></figure>
 
-<h2 id="bot">2. Using the bot</h2>
+<h2 id="dashboard">2. Dashboard and score</h2>
+<p>The <strong>📊 Dashboard</strong> page shows how well you keep your habits. The screenshots below use sample data.</p>
+<figure><img src="help/dashboard.png" alt="The dashboard"><figcaption>The dashboard for the last 7 days.</figcaption></figure>
+<ul>
+<li><strong>Performance score</strong> out of 100, with the change since the previous period. The target is 80.</li>
+<li><strong>Tasks done</strong>, <strong>Completion rate</strong> (done out of due), <strong>Done on time</strong> (ticked within 15 minutes of the reminder) and the <strong>Perfect-day streak</strong> (days in a row where every reminder was done).</li>
+<li><strong>Daily score</strong> chart: one bar per day, the previous period in light green next to the current one. Switch between <strong>7, 30 and 90 days</strong> at the top right.</li>
+<li><strong>Today</strong> lists today's reminders. Use <strong>Mark done</strong> (or <strong>Undo</strong>) right there.</li>
+<li><strong>By habit</strong> shows each habit's done count, completion, average delay and score, and points out the weakest one.</li>
+</ul>
+
+<h3>How the score is calculated</h3>
+<p>Each reminder earns points by how close to its time you tick it off, whether you tick it in Telegram or on the web:</p>
+<table>
+<tr><th>When you tick it</th><th>Points</th></tr>
+<tr><td>Within 15 minutes of the reminder (or early)</td><td>100</td></tr>
+<tr><td>15 to 60 minutes</td><td>85</td></tr>
+<tr><td>1 to 3 hours</td><td>60</td></tr>
+<tr><td>Later the same day</td><td>40</td></tr>
+<tr><td>Not done that day</td><td>0</td></tr>
+</table>
+<p>The <strong>score is the average of those points over every reminder that was due</strong>. Example: seven reminders earning 100, 85, 85, 40, 60, 40 and 60 give 470 ÷ 7 = 67.</p>
+<ul>
+<li>A reminder counts once its time has passed. Today is not in the score until the day is over.</li>
+<li>Switched-off reminders are left out. A reminder you create today only counts for times still ahead, so it never rewrites the past.</li>
+<li>Stats begin on the day the first task was ticked (or the day this feature started).</li>
+<li>Deleting a reminder removes its history from the stats.</li>
+</ul>
+
+<h3>Marking tasks done on the web</h3>
+<div class="row2">
+<figure><img src="help/reminder-status.png" alt="A reminder with its status and last 7 days"><figcaption>Tap a reminder to open it.</figcaption></figure>
+<ul>
+<li><strong>Mark as done</strong> records the time you tapped, exactly like ✅ Done in Telegram. Whichever comes first counts.</li>
+<li>The <strong>last 7 days</strong> strip shows ✓ done, – missed, and an orange ring for due today.</li>
+<li>You can fix <strong>today and the 2 days before</strong>: tap a day to mark it done or undo it. A day marked afterwards counts as "later the same day" (40 points).</li>
+</ul></div>
+
+<h2 id="bot">3. Using the bot</h2>
 <h3>Reminders</h3>
 <p>At the set time the bot sends a message. Tap <strong>✅ Done</strong> to tick it off: the message gets a ✅ and the calendar shows it.</p>
 <div class="chat">
@@ -84,6 +124,7 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 <tr><th>Type</th><th>What it does</th></tr>
 <tr><td><code>/today</code></td><td>Your day, with ✅ on what is done and ⬜ on what is left.</td></tr>
 <tr><td><code>/list</code></td><td>All your reminders, each with a number.</td></tr>
+<tr><td><code>/stats</code></td><td>Your score, completion and streak for the last 7 days.</td></tr>
 <tr><td><code>/add 18:30 Drink water</code></td><td>New reminder, every day.</td></tr>
 <tr><td><code>/add 18:30 mon,wed,fri Gym</code></td><td>Chosen days. Also <code>mon-fri</code>, <code>weekdays</code>, <code>weekend</code>.</td></tr>
 <tr><td><code>/add 09:00 25/12 Call mum</code></td><td>One date only (<code>DD/MM</code> or <code>YYYY-MM-DD</code>).</td></tr>
@@ -109,7 +150,7 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 </div>
 <p class="mut">The chat bubbles above only illustrate how a conversation looks. Habits you create yourself can be picked the same way: <code>#drink</code> matches a habit named "Drink water".</p>
 
-<h2 id="faq">3. Good to know</h2>
+<h2 id="faq">4. Good to know</h2>
 <ul>
 <li>Changes made in the app or in the bot show up in both. The app refreshes every 30 seconds.</li>
 <li>There is no password: keep the address to yourself.</li>

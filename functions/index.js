@@ -75,6 +75,7 @@ exports.api = onRequest(async (req, res) => {
   const out = await core.handleApi(makeCtx(), {
     method: req.method,
     path: req.path,
+    query: req.query,
     body: req.body,
     contentType: req.get('content-type'),
     host: req.get('x-forwarded-host') || req.get('host'),

@@ -267,12 +267,12 @@ test('done button marks, edits the message and notifies the partner', async () =
   assert.equal(JSON.stringify(t.state.done), before);
 });
 
-test('old sent/done entries are pruned after 60 days', async () => {
+test('old sent entries are pruned after 60 days, done after 400', async () => {
   const t = await linked();
-  await t.ctx.store.transact((s) => { s.sent['1:1'] = '2026-01-01'; s.done['1:1:2026-01-01'] = '08:00'; s.done['1:1:2026-12-01'] = '08:00'; });
+  await t.ctx.store.transact((s) => { s.sent['1:1'] = '2026-01-01'; s.done['1:1:2025-01-01'] = '08:00'; s.done['1:1:2026-12-01'] = '08:00'; });
   await core.tick(t.ctx);
   assert.equal(t.state.sent['1:1'], undefined);
-  assert.equal(t.state.done['1:1:2026-01-01'], undefined);
+  assert.equal(t.state.done['1:1:2025-01-01'], undefined);
   assert.ok(t.state.done['1:1:2026-12-01']);
 });
 
@@ -300,4 +300,128 @@ test('bot: /add /list /del with times, days, dates and #habit', async () => {
   assert.match(await say('hello?'), /Commands/);
   const s = await api(t.ctx, 'GET', '/api/state');
   assert.ok(s.body.events.some((e) => e.title === 'Gym' && e.category === 'meal'));
+});
+
+// ------------------------------------------------------------- scoring / stats
+const apiq = (ctx, path, query) =>
+  core.handleApi(ctx, { method: 'GET', path, query, contentType: '', host: 'x.web.app' });
+
+async function scored() {
+  const t = makeCtx('2026-12-08T07:30:00Z', true, SOLO); // 08:30 in Benin
+  await t.ctx.store.transact((s) => {
+    s.events = [{ id: 1, title: 'A', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], date: null, who: [1],
+      category: 'other', note: '', active: true, created: '2026-11-01', createdTime: '00:00' }];
+    s.nextId = 2;
+    s.statsSince = '2026-12-01';
+    Object.assign(s.done, {
+      '1:1:2026-12-01': '08:05', '1:1:2026-12-02': '08:40', '1:1:2026-12-03': '10:00',
+      '1:1:2026-12-05': 'late', '1:1:2026-12-06': '08:15', '1:1:2026-12-07': '08:00',
+    });
+  });
+  return t;
+}
+
+test('points per reminder', () => {
+  const p = core.pointsFor;
+  assert.equal(p('07:50', '08:00'), 100, 'early');
+  assert.equal(p('08:15', '08:00'), 100);
+  assert.equal(p('08:16', '08:00'), 85);
+  assert.equal(p('09:00', '08:00'), 85);
+  assert.equal(p('09:01', '08:00'), 60);
+  assert.equal(p('11:00', '08:00'), 60);
+  assert.equal(p('11:01', '08:00'), 40);
+  assert.equal(p('late', '08:00'), 40);
+  assert.equal(p(undefined, '08:00'), 0);
+});
+
+test('stats: score, completion, on-time, streaks, today list', async () => {
+  const { ctx } = await scored();
+  const r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
+  assert.equal(r.due, 7);
+  assert.equal(r.done, 6);
+  assert.equal(r.missed, 1);
+  assert.equal(r.score, 69); // (100+85+60+0+40+100+100)/7
+  assert.equal(r.completion, 86);
+  assert.equal(r.onTime, 3);
+  assert.equal(r.onTimeRate, 50);
+  assert.equal(r.streak, 3);
+  assert.equal(r.bestStreak, 3);
+  assert.equal(r.prevScore, null, 'nothing before stats started');
+  assert.equal(r.habits[0].id, 'other');
+  assert.equal(r.habits[0].avgDelay, Math.round((5 + 40 + 120 + 15 + 0) / 5));
+  assert.deepEqual(r.todayList.map((x) => [x.title, x.status, x.minutes]), [['A', 'overdue', 30]]);
+  assert.equal(r.daily.length, 14);
+  assert.equal(r.daily.at(-4).score, 0, 'Dec 4 missed = 0');
+  assert.equal(r.daily.at(-1).score, 100);
+  // other ranges work, unknown ranges fall back to 7
+  assert.equal((await apiq(ctx, '/api/stats', { range: '30' })).body.range, 30);
+  assert.equal((await apiq(ctx, '/api/stats', { range: '5' })).body.range, 7);
+});
+
+test('web: mark done, undo, back-dating limits', async () => {
+  const { ctx } = await scored();
+  const ok = await api(ctx, 'POST', '/api/done', { event: 1 });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.doneAt['1:1'], '08:30');
+  let r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
+  assert.deepEqual(r.todayList[0].status, 'done');
+  assert.equal(r.todayList[0].points, 85);
+  assert.equal(r.streak, 4, 'today counts once everything due is done');
+  // ticking twice keeps the first time
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 1 })).body.doneAt['1:1'], '08:30');
+  await api(ctx, 'POST', '/api/undo', { event: 1 });
+  r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
+  assert.equal(r.todayList[0].status, 'overdue');
+  // back-dating: 2 days ok (stored as late), 3 days refused, future refused
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 1, date: '2026-12-04' })).status, 400, '4 days back');
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 1, date: '2026-12-09' })).status, 400, 'future');
+  await api(ctx, 'POST', '/api/undo', { event: 1, date: '2026-12-06' });
+  await api(ctx, 'POST', '/api/done', { event: 1, date: '2026-12-06' });
+  assert.equal((await api(ctx, 'GET', '/api/state')).body.done.length, 0);
+  r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
+  assert.equal(r.score, 61, 'Dec 6 is now 40 points instead of 100: 425 / 7');
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 99 })).status, 404);
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 'x' })).status, 404);
+});
+
+test('web: a day the reminder does not run cannot be ticked', async () => {
+  const { ctx } = await scored();
+  await api(ctx, 'PUT', '/api/events/1', { title: 'A', time: '08:00', days: [0], category: 'other' }); // Mondays
+  assert.equal((await api(ctx, 'POST', '/api/done', { event: 1 })).status, 400, 'today is Tuesday');
+});
+
+test('a reminder created today only counts for times still ahead; history strip', async () => {
+  const { ctx } = await scored();
+  await api(ctx, 'POST', '/api/events', { title: 'Past', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6] });
+  await api(ctx, 'POST', '/api/events', { title: 'Later', time: '09:00', days: [0, 1, 2, 3, 4, 5, 6] });
+  const r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
+  assert.deepEqual(r.todayList.map((x) => x.title), ['A', 'Later']);
+  assert.equal(r.due, 7, 'new reminders do not rewrite the past');
+  const h = (await apiq(ctx, '/api/history/1')).body.days;
+  assert.equal(h.length, 7);
+  assert.deepEqual(h.map((d) => d.status), ['done', 'done', 'missed', 'done', 'done', 'done', 'overdue']);
+  assert.equal(h.at(-1).date, '2026-12-08');
+  assert.equal((await apiq(ctx, '/api/history/999')).status, 404);
+});
+
+test('stats start at the first recorded tick on old data, empty otherwise', async () => {
+  const t = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  const r0 = (await apiq(t.ctx, '/api/stats', { range: '7' })).body;
+  assert.equal(r0.since, '2026-12-08');
+  assert.equal(r0.due, 0);
+  assert.equal(r0.score, null);
+  const t2 = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
+  await t2.ctx.store.transact((s) => { s.done['1:1:2026-12-03'] = '08:00'; });
+  assert.equal((await apiq(t2.ctx, '/api/stats', { range: '7' })).body.since, '2026-12-03');
+});
+
+test('bot /stats and tapping Done on an old message is stored as late', async () => {
+  const t = await scored();
+  await t.ctx.store.transact((s) => { s.people[0].chatId = 111; });
+  t.calls.length = 0;
+  await core.handleTelegramUpdate(t.ctx, upd(111, '/stats'));
+  assert.match(sentTo(t.calls, 111)[0].params.text, /Score 69\/100/);
+  await core.handleTelegramUpdate(t.ctx, { callback_query: { id: 'q9', data: 'done:1:2026-12-04',
+    message: { chat: { id: 111 }, message_id: 3, text: 'A' } } });
+  assert.equal(t.state.done['1:1:2026-12-04'], 'late');
 });
