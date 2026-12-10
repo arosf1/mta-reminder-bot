@@ -96,7 +96,7 @@ td,th{border-top:1px solid var(--line);padding:7px 6px;text-align:left;vertical-
 </table>
 <p>The <strong>score is the average of those points over every reminder that was due</strong>. Example: seven reminders earning 100, 85, 85, 40, 60, 40 and 60 give 470 ÷ 7 = 67.</p>
 <ul>
-<li>A reminder counts once its time has passed. Today is not in the score until the day is over.</li>
+<li>A reminder counts once its time has passed, so today is included for the reminders already due. A task you have not ticked yet counts as 0 until you tick it, then its points are added.</li>
 <li>Switched-off reminders are left out. A reminder you create today only counts for times still ahead, so it never rewrites the past.</li>
 <li>Stats begin on the day the first task was ticked (or the day this feature started).</li>
 <li>Deleting a reminder removes its history from the stats.</li>

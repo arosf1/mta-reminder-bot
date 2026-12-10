@@ -67,7 +67,7 @@ function defaultState() {
 }
 
 // Brings data saved by older versions up to date (idempotent).
-function migrate(s, today) {
+function migrate(s, today, hhmm) {
   const legacy = !Array.isArray(s.habits); // saved by the two-person version
   if (legacy) s.habits = cloneHabits();
   if (!s.habits.some((h) => h.id === 'other')) s.habits.push({ id: 'other', name: 'Other', icon: '📌' });
@@ -85,12 +85,16 @@ function migrate(s, today) {
     s.statsSince = dates[0] || today || '';
   }
   for (const ev of s.events) {
-    if (!ev.created) { ev.created = s.statsSince; ev.createdTime = '00:00'; }
+    if (!ev.created) { ev.created = s.statsSince; ev.createdTime = s.statsSince === today && hhmm ? hhmm : '00:00'; }
   }
 }
 
 // Every state change goes through here so old data is migrated first.
-const tx = (ctx, fn) => ctx.store.transact((s) => { migrate(s, zoned(ctx.now(), ctx.cfg.tz).date); return fn(s); });
+const tx = (ctx, fn) => ctx.store.transact((s) => {
+  const z = zoned(ctx.now(), ctx.cfg.tz);
+  migrate(s, z.date, `${String(z.hour).padStart(2, '0')}:${String(z.minute).padStart(2, '0')}`);
+  return fn(s);
+});
 const iconOf = (s, id) => (s.habits.find((h) => h.id === id) || { icon: '📌' }).icon;
 
 // Current date/time in the configured timezone.
@@ -212,8 +216,8 @@ function computeStats(s, z, range) {
     }
     return { t, daily };
   };
-  const cur = sumRange(addDays(today, -range), addDays(today, -1));
-  const prev = sumRange(addDays(today, -2 * range), addDays(today, -range - 1));
+  const cur = sumRange(addDays(today, 1 - range), today); // includes today: reminders whose time has passed
+  const prev = sumRange(addDays(today, 1 - 2 * range), addDays(today, -range));
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
   const score = (t) => (t.due ? Math.round(t.pts / t.due) : null);
 
@@ -257,8 +261,8 @@ function computeStats(s, z, range) {
     });
 
   return {
-    today, range, from: addDays(today, -range), to: addDays(today, -1),
-    prevFrom: addDays(today, -2 * range), prevTo: addDays(today, -range - 1),
+    today, range, from: addDays(today, 1 - range), to: today,
+    prevFrom: addDays(today, 1 - 2 * range), prevTo: addDays(today, -range),
     score: score(cur.t), prevScore: score(prev.t),
     due: cur.t.due, done: cur.t.done, missed: cur.t.due - cur.t.done,
     completion: pct(cur.t.done, cur.t.due), prevCompletion: pct(prev.t.done, prev.t.due),

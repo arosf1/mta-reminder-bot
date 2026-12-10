@@ -157,10 +157,10 @@ function render() {
   const d = D;
   document.querySelectorAll('#seg').forEach(el => el.replaceChildren(...[7, 30, 90].map(n =>
     h('button', {'aria-pressed': String(n === R), onclick: () => { R = n; load(); }}, n + ' days'))));
-  $('#period').textContent = dshort(d.from) + ' to ' + dshort(d.to) + ', compared with ' + dshort(d.prevFrom) + ' to ' + dshort(d.prevTo);
+  $('#period').textContent = dshort(d.from) + ' to ' + dshort(d.to) + ' (today so far), compared with ' + dshort(d.prevFrom) + ' to ' + dshort(d.prevTo);
   const e = $('#empty');
   e.hidden = d.due > 0;
-  e.textContent = 'No finished days to score yet. Stats start on ' + dshort(d.since) + ' and count each reminder once its time has passed. Tick off today\'s tasks below and come back tomorrow.';
+  e.textContent = 'Nothing to score yet. Stats start on ' + dshort(d.since) + ' and count each reminder once its time has passed. Tick off today\'s tasks below and they will show up here.';
 
   // score ring
   const C = 2 * Math.PI * 62, pct = d.score == null ? 0 : d.score / 100;
@@ -248,7 +248,7 @@ function render() {
       h('p', {class: 'mut', style: 'margin:0;font-size:14px'}, 'Each reminder earns points by how close to its time you tick it off. The score is the average over every reminder due.'),
       h('ul', {}, [['Within 15 min (or early)', 100], ['15 to 60 min', 85], ['1 to 3 hours', 60], ['Later the same day', 40], ['Not done that day', 0]]
         .map(([a, b]) => h('li', {}, h('span', {}, a), h('strong', {}, b)))),
-      h('p', {class: 'mut', style: 'margin:0;font-size:13px'}, 'A reminder counts once its time has passed. Switched-off ones are left out. Ticking a past day counts as 40. Today is not in the score until it is over.')));
+      h('p', {class: 'mut', style: 'margin:0;font-size:13px'}, 'A reminder counts once its time has passed. Switched-off ones are left out. Ticking a past day counts as 40. Today counts for the reminders whose time has already passed.')));
 }
 
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');

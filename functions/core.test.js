@@ -338,21 +338,23 @@ test('stats: score, completion, on-time, streaks, today list', async () => {
   const { ctx } = await scored();
   const r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
   assert.equal(r.due, 7);
-  assert.equal(r.done, 6);
-  assert.equal(r.missed, 1);
-  assert.equal(r.score, 69); // (100+85+60+0+40+100+100)/7
-  assert.equal(r.completion, 86);
-  assert.equal(r.onTime, 3);
-  assert.equal(r.onTimeRate, 50);
+  assert.equal(r.done, 5);
+  assert.equal(r.missed, 2);
+  assert.equal(r.from, '2026-12-02');
+  assert.equal(r.to, '2026-12-08');
+  assert.equal(r.score, 55); // Dec 2..8: (85+60+0+40+100+100+0 today, not ticked yet)/7
+  assert.equal(r.completion, 71);
+  assert.equal(r.onTime, 2);
+  assert.equal(r.onTimeRate, 40);
   assert.equal(r.streak, 3);
   assert.equal(r.bestStreak, 3);
-  assert.equal(r.prevScore, null, 'nothing before stats started');
+  assert.equal(r.prevScore, 100, 'only Dec 1 existed in the previous period');
   assert.equal(r.habits[0].id, 'other');
-  assert.equal(r.habits[0].avgDelay, Math.round((5 + 40 + 120 + 15 + 0) / 5));
+  assert.equal(r.habits[0].avgDelay, Math.round((40 + 120 + 15 + 0) / 4));
   assert.deepEqual(r.todayList.map((x) => [x.title, x.status, x.minutes]), [['A', 'overdue', 30]]);
   assert.equal(r.daily.length, 14);
-  assert.equal(r.daily.at(-4).score, 0, 'Dec 4 missed = 0');
-  assert.equal(r.daily.at(-1).score, 100);
+  assert.equal(r.daily.at(-5).score, 0, 'Dec 4 missed = 0');
+  assert.equal(r.daily.at(-1).score, 0, 'today: due and not ticked yet');
   // other ranges work, unknown ranges fall back to 7
   assert.equal((await apiq(ctx, '/api/stats', { range: '30' })).body.range, 30);
   assert.equal((await apiq(ctx, '/api/stats', { range: '5' })).body.range, 7);
@@ -379,7 +381,7 @@ test('web: mark done, undo, back-dating limits', async () => {
   await api(ctx, 'POST', '/api/done', { event: 1, date: '2026-12-06' });
   assert.equal((await api(ctx, 'GET', '/api/state')).body.done.length, 0);
   r = (await apiq(ctx, '/api/stats', { range: '7' })).body;
-  assert.equal(r.score, 61, 'Dec 6 is now 40 points instead of 100: 425 / 7');
+  assert.equal(r.score, 46, 'Dec 6 is now 40 points instead of 100: 325 / 7');
   assert.equal((await api(ctx, 'POST', '/api/done', { event: 99 })).status, 404);
   assert.equal((await api(ctx, 'POST', '/api/done', { event: 'x' })).status, 404);
 });
@@ -408,7 +410,7 @@ test('stats start at the first recorded tick on old data, empty otherwise', asyn
   const t = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
   const r0 = (await apiq(t.ctx, '/api/stats', { range: '7' })).body;
   assert.equal(r0.since, '2026-12-08');
-  assert.equal(r0.due, 0);
+  assert.equal(r0.due, 0, 'reminders that already passed when stats began are not counted');
   assert.equal(r0.score, null);
   const t2 = makeCtx('2026-12-08T07:30:00Z', true, SOLO);
   await t2.ctx.store.transact((s) => { s.done['1:1:2026-12-03'] = '08:00'; });
@@ -420,7 +422,7 @@ test('bot /stats and tapping Done on an old message is stored as late', async ()
   await t.ctx.store.transact((s) => { s.people[0].chatId = 111; });
   t.calls.length = 0;
   await core.handleTelegramUpdate(t.ctx, upd(111, '/stats'));
-  assert.match(sentTo(t.calls, 111)[0].params.text, /Score 69\/100/);
+  assert.match(sentTo(t.calls, 111)[0].params.text, /Score 55\/100/);
   await core.handleTelegramUpdate(t.ctx, { callback_query: { id: 'q9', data: 'done:1:2026-12-04',
     message: { chat: { id: 111 }, message_id: 3, text: 'A' } } });
   assert.equal(t.state.done['1:1:2026-12-04'], 'late');

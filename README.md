@@ -81,4 +81,4 @@ runs the tests.
 `/dashboard.html` shows the performance score, completion, on-time rate, streak, a daily chart and a per-habit table.
 Reminders are ticked off in Telegram (✅ Done), in the calendar (the circle next to today's reminders) or on the dashboard.
 Points per reminder: within 15 min 100, 15-60 min 85, 1-3 h 60, later the same day 40, not done 0 (a back-dated tick counts 40).
-The score is the average over every reminder that was due. Done-records are kept for 400 days.
+The score is the average over every reminder that was due (today included, for reminders whose time has passed). Done-records are kept for 400 days.
